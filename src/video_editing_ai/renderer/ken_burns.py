@@ -2731,6 +2731,131 @@ def _build_swiss_monograph_grid_assets(
     }
 
 
+def _editorial_bookspread_camera_params(eased: float) -> dict[str, Any]:
+    """Shared 3D tabletop cinema-slider camera & studio window-light parameters (CPU/GPU parity)."""
+    e = float(max(0.0, min(1.0, eased)))
+    pitch_rad = math.radians(14.0 - 2.6 * e)
+    yaw_rad = math.radians(-4.5 + 9.0 * e)
+    cam_dist = 2.86
+    f_len = 2.68
+    target = np.array([(e - 0.5) * 0.045, 0.008, 0.024], dtype=np.float32)
+
+    cam_pos = np.array(
+        [
+            target[0] + cam_dist * math.sin(yaw_rad),
+            target[1] + cam_dist * math.sin(pitch_rad) * math.cos(yaw_rad),
+            target[2] + cam_dist * math.cos(pitch_rad) * math.cos(yaw_rad),
+        ],
+        dtype=np.float32,
+    )
+    fwd = target - cam_pos
+    fwd = fwd / max(1e-6, float(np.linalg.norm(fwd)))
+    world_down = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    right = np.cross(fwd, world_down)
+    right = right / max(1e-6, float(np.linalg.norm(right)))
+    down = np.cross(right, fwd)
+    down = down / max(1e-6, float(np.linalg.norm(down)))
+
+    light = np.array([-0.62 + 0.24 * e, -0.25, 0.74], dtype=np.float32)
+    light = light / max(1e-6, float(np.linalg.norm(light)))
+    # Subtle soft cast-shadow drift opposite moving upper-left window light
+    sh_dx = 0.012 - 0.008 * e
+    sh_dy = 0.014
+    return {
+        "cam_pos": cam_pos,
+        "right": right,
+        "down": down,
+        "fwd": fwd,
+        "f_len": f_len,
+        "light": light,
+        "sh_dx": sh_dx,
+        "sh_dy": sh_dy,
+    }
+
+
+def _bilinear_sample_np(src: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
+    """Exact NumPy match to PyTorch F.grid_sample(..., mode='bilinear', padding_mode='zeros', align_corners=False)."""
+    sh, sw = src.shape[0], src.shape[1]
+    u = (gx + 1.0) * (0.5 * float(sw)) - 0.5
+    v = (gy + 1.0) * (0.5 * float(sh)) - 0.5
+    x0 = np.floor(u).astype(np.int32)
+    y0 = np.floor(v).astype(np.int32)
+    wx = (u - x0).astype(np.float32)
+    wy = (v - y0).astype(np.float32)
+    x1 = x0 + 1
+    y1 = y0 + 1
+
+    def _fetch(yi: np.ndarray, xi: np.ndarray) -> np.ndarray:
+        valid = (xi >= 0) & (xi < sw) & (yi >= 0) & (yi < sh)
+        xc = np.clip(xi, 0, sw - 1)
+        yc = np.clip(yi, 0, sh - 1)
+        out = src[yc, xc].astype(np.float32)
+        if out.ndim == 3:
+            out[~valid] = 0.0
+        else:
+            out[~valid] = 0.0
+        return out
+
+    c00 = _fetch(y0, x0)
+    c10 = _fetch(y0, x1)
+    c01 = _fetch(y1, x0)
+    c11 = _fetch(y1, x1)
+    if src.ndim == 3:
+        w00 = ((1.0 - wx) * (1.0 - wy))[..., None]
+        w10 = (wx * (1.0 - wy))[..., None]
+        w01 = ((1.0 - wx) * wy)[..., None]
+        w11 = (wx * wy)[..., None]
+    else:
+        w00 = (1.0 - wx) * (1.0 - wy)
+        w10 = wx * (1.0 - wy)
+        w01 = (1.0 - wx) * wy
+        w11 = wx * wy
+    return c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11
+
+
+def _build_walnut_tabletop_rgb(width: int, height: int, seed: int = 1202) -> Image.Image:
+    """Synthesize a sleek dark oiled walnut tabletop with elongated horizontal wood grain & soft 50mm lens falloff."""
+    rng = np.random.default_rng(seed)
+    gw, gh = max(128, width // 4), max(72, height // 4)
+    yy, xx = np.mgrid[0:gh, 0:gw].astype(np.float32)
+    nx = xx / max(1.0, float(gw - 1))
+    ny = yy / max(1.0, float(gh - 1))
+
+    # Elongated horizontal walnut grain (very low X frequency, fine Y striations — authentic sawn walnut planks)
+    coarse = rng.normal(0.0, 1.0, (max(8, gh // 3), max(6, gw // 24))).astype(np.float32)
+    coarse_img = Image.fromarray(np.clip((coarse * 42.0 + 128.0), 0, 255).astype(np.uint8), mode="L").resize(
+        (gw, gh), Image.Resampling.BICUBIC
+    )
+    warp = (np.asarray(coarse_img, dtype=np.float32) - 128.0) / 42.0
+    fiber_phase = ny * 52.0 + 1.35 * warp + 0.30 * np.sin(nx * 2.6 + ny * 2.2)
+    grain_bands = 0.52 * np.sin(fiber_phase) + 0.31 * np.sin(fiber_phase * 2.2 + 0.9) + 0.17 * np.sin(fiber_phase * 4.7)
+
+    # Fine elongated horizontal wood pores
+    fine_rows = rng.normal(0.0, 1.0, (gh, max(10, gw // 18))).astype(np.float32)
+    fine_img = Image.fromarray(np.clip(fine_rows * 36.0 + 128.0, 0, 255).astype(np.uint8), mode="L").resize(
+        (gw, gh), Image.Resampling.BILINEAR
+    )
+    fine_streaks = (np.asarray(fine_img, dtype=np.float32) - 128.0) / 36.0
+
+    # Warm upper-left studio window light pool + calm optical vignette toward corners
+    win_light = 1.0 + 0.20 * np.exp(-(((nx - 0.24) / 0.50) ** 2 + ((ny - 0.16) / 0.48) ** 2))
+    vign = 1.0 - 0.25 * (((nx - 0.48) * 1.15) ** 2 + ((ny - 0.48) * 1.15) ** 2)
+
+    base = np.array([48.0, 37.0, 29.0], dtype=np.float32)
+    tone = grain_bands * 3.8 + fine_streaks * 2.4
+    arr = np.empty((gh, gw, 3), dtype=np.float32)
+    arr[:, :, 0] = (base[0] + tone * 1.14) * win_light * vign
+    arr[:, :, 1] = (base[1] + tone * 0.94) * win_light * vign
+    arr[:, :, 2] = (base[2] + tone * 0.76) * win_light * vign
+    table_small = Image.fromarray(np.clip(arr, 11.0, 92.0).astype(np.uint8), mode="RGB")
+    table = table_small.resize((width, height), Image.Resampling.BICUBIC)
+    # Soft 50mm lens plane-of-focus separation on the tabletop surface underneath the crisp hardcover album
+    table = table.filter(ImageFilter.GaussianBlur(radius=max(0.8, 1.3 * (width / 1920.0))))
+    t_arr = np.asarray(table, dtype=np.float32)
+    micro = rng.normal(0.0, 0.85, (height, width, 1)).astype(np.float32)
+    return Image.fromarray(np.clip(t_arr + micro, 10.0, 96.0).astype(np.uint8), mode="RGB")
+
+
 def _build_editorial_bookspread_assets(
     raw_primary: Image.Image,
     kb: KenBurnsConfig,
@@ -2740,44 +2865,123 @@ def _build_editorial_bookspread_assets(
     color_grade_fx: Optional[EffectTrackItem | dict[str, Any]] = None,
     focal_uv: Optional[tuple[float, float]] = None,
 ) -> dict[str, Any]:
-    """#02 Open hardcover coffee-table book spread with 3D concave center-spine gutter lighting."""
+    """#02 Photorealistic 3D linen-bound hardcover coffee-table photo album on a sunlit walnut tabletop.
+
+    Physical realism principles:
+    - Photographs are permanently printed onto cotton-rag pages (ZERO digital zooming inside frames).
+    - Full hardcover anatomy: woven linen boards, stacked fanned page-block edges, stitched spine seam,
+      blind-debossed print borders, and cotton fiber ink integration.
+    - True 3D gull-wing open-page elevation & analytical surface normals driven by a calm 3D tabletop
+      cinema-slider camera glide with soft moving studio window light & satin paper sheen.
+    """
+    has_distinct_secondary = bool(kb.secondary_source and Path(kb.secondary_source).exists())
     p1, p2 = _load_companion_photos(raw_primary, kb, width, height, color_grade_fx, focal_uv, count=2)
-    table = _make_textured_surface_rgb(width, height, (24, 26, 30), seed=1202, grad_top=3.0, grad_bot=-4.0, grain_std=1.6)
+    table = _build_walnut_tabletop_rgb(width, height, seed=1202)
 
-    bm_x, bm_y = int(round(width * 0.065)), int(round(height * 0.08))
-    bw = max(64, width - bm_x * 2)
-    bh = max(64, height - bm_y * 2)
-    sh_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    ImageDraw.Draw(sh_layer).rectangle(
-        [bm_x - 6, bm_y + max(4, int(round(10 * scale_factor))), bm_x + bw + 6, bm_y + bh + max(8, int(round(18 * scale_factor)))],
-        fill=(0, 0, 0, 175),
-    )
-    sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=max(6, int(round(20 * scale_factor)))))
-    table.paste(sh_layer, (0, 0), sh_layer)
+    aspect = float(width) / max(1.0, float(height))
+    half_bw_w = 0.445 * aspect
+    half_bh_w = 0.415
+    table_half_x = 0.72 * aspect
+    table_half_y = 0.72
 
-    # Cream cotton-rag open pages with physically inspired concave 3D center-spine shading
-    pages = _make_textured_surface_rgb(bw, bh, (230, 226, 218), seed=1203, grad_top=3.0, grad_bot=-3.0, grain_std=1.4)
-    parr = np.asarray(pages, dtype=np.float32)
-    xx = np.linspace(-1.0, 1.0, bw, dtype=np.float32)[None, :]
-    dist_spine = np.abs(xx)
-    spine_shade = (
-        1.0
-        - 0.25 * np.exp(-((dist_spine / 0.045) ** 1.6))
-        + 0.032 * np.exp(-(((dist_spine - 0.075) / 0.05) ** 2))
+    # High-resolution flat open hardcover book canvas (even dims)
+    bw = max(96, int(round(width * 0.90)) & ~1)
+    bh = max(96, int(round(height * 0.85)) & ~1)
+
+    # Hardcover linen board overhang & stacked page-block thickness
+    cover_x = max(6, int(round(18 * scale_factor)))
+    cover_y = max(5, int(round(14 * scale_factor)))
+    stack_side = max(6, int(round(16 * scale_factor)))
+    stack_bot = max(5, int(round(12 * scale_factor)))
+    stack_top = max(2, int(round(3 * scale_factor)))
+
+    # 1. Woven espresso/charcoal linen bookcloth hardcover board
+    rng = np.random.default_rng(1208)
+    book_arr = np.zeros((bh, bw, 4), dtype=np.float32)
+    yy_b, xx_b = np.mgrid[0:bh, 0:bw].astype(np.float32)
+    # Fine orthogonal linen bookcloth textile weave
+    weave_pitch = max(2.0, 2.6 * scale_factor)
+    weave = (
+        2.6 * np.sin((xx_b / weave_pitch) * math.pi * 2.0)
+        + 2.6 * np.sin((yy_b / weave_pitch) * math.pi * 2.0)
+        + rng.normal(0.0, 1.5, (bh, bw)).astype(np.float32)
     )
-    parr = np.clip(parr * spine_shade[:, :, None], 8.0, 240.0).astype(np.uint8)
-    pages = Image.fromarray(parr, mode="RGB")
+    cover_base = np.array([39.0, 35.0, 32.0], dtype=np.float32)
+    book_arr[:, :, 0] = np.clip(cover_base[0] + weave, 14.0, 74.0)
+    book_arr[:, :, 1] = np.clip(cover_base[1] + weave * 0.95, 12.0, 70.0)
+    book_arr[:, :, 2] = np.clip(cover_base[2] + weave * 0.90, 11.0, 66.0)
+    book_arr[:, :, 3] = 255.0
+
+    # Subtle outer rounded-square linen corners + subtle cloth bevel highlight
+    corner_r = max(2.0, 4.5 * scale_factor)
+    dx_c = np.maximum(0.0, np.maximum(corner_r - xx_b, xx_b - (bw - 1 - corner_r)))
+    dy_c = np.maximum(0.0, np.maximum(corner_r - yy_b, yy_b - (bh - 1 - corner_r)))
+    dist_c = np.sqrt(dx_c * dx_c + dy_c * dy_c)
+    alpha_mask = np.clip((corner_r + 0.8 - dist_c) / 1.4, 0.0, 1.0)
+    # Delicate hardcover spine valley notch at very top & bottom center of cloth cover
+    mid_b = bw // 2
+    spine_dist_x = np.abs(xx_b - float(mid_b)) / max(4.0, 22.0 * scale_factor)
+    spine_notch = np.exp(-(spine_dist_x ** 2)) * max(2.0, 4.0 * scale_factor)
+    alpha_mask = np.where(yy_b < spine_notch, np.clip((yy_b - (spine_notch - 1.5)) / 1.5, 0.0, 1.0) * alpha_mask, alpha_mask)
+    alpha_mask = np.where(
+        yy_b > (bh - 1 - spine_notch),
+        np.clip(((bh - 1 - spine_notch + 1.5) - yy_b) / 1.5, 0.0, 1.0) * alpha_mask,
+        alpha_mask,
+    )
+    book_arr[:, :, 3] = alpha_mask * 255.0
+
+    # Cloth rim subtle top-left catchlight & bottom-right bevel
+    rim_px = max(1, int(round(2.0 * scale_factor)))
+    book_arr[:rim_px, :, :3] = np.clip(book_arr[:rim_px, :, :3] + 15.0, 0.0, 255.0)
+    book_arr[:, :rim_px, :3] = np.clip(book_arr[:, :rim_px, :3] + 12.0, 0.0, 255.0)
+    book_arr[-rim_px:, :, :3] = np.clip(book_arr[-rim_px:, :, :3] - 11.0, 0.0, 255.0)
+    book_arr[:, -rim_px:, :3] = np.clip(book_arr[:, -rim_px:, :3] - 9.0, 0.0, 255.0)
+
+    book_img = Image.fromarray(np.clip(book_arr, 0.0, 255.0).astype(np.uint8), mode="RGBA")
+    bd = ImageDraw.Draw(book_img)
+
+    # 2. Stacked fanned page-block edges (left, right, and bottom multi-page signatures!)
+    blk_x0, blk_y0 = cover_x, cover_y
+    blk_x1, blk_y1 = bw - 1 - cover_x, bh - 1 - cover_y
+    n_sheets = 9
+    for s_i in range(n_sheets):
+        frac = s_i / max(1.0, float(n_sheets - 1))
+        ix_l = blk_x0 + int(round(stack_side * frac))
+        ix_r = blk_x1 - int(round(stack_side * frac))
+        iy_t = blk_y0 + int(round(stack_top * frac))
+        iy_b = blk_y1 - int(round(stack_bot * frac))
+        # Deeper sheets sit slightly warmer/darker; alternating fine paper signature striations
+        base_lum = int(round(176 + 44 * frac + (7 if (s_i % 2 == 0) else -6)))
+        col_fill = (min(234, base_lum + 4), min(230, base_lum), max(130, base_lum - 10), 255)
+        col_line = (max(110, base_lum - 28), max(106, base_lum - 31), max(98, base_lum - 36), 255)
+        bd.rectangle([ix_l, iy_t, ix_r, iy_b], fill=col_fill, outline=col_line, width=1)
+
+    # Tight soft shadow directly beneath top open spread over stacked page block
+    px0 = blk_x0 + stack_side
+    py0 = blk_y0 + stack_top
+    px1 = blk_x1 - stack_side
+    py1 = blk_y1 - stack_bot
+    pages_w = max(64, px1 - px0 + 1)
+    pages_h = max(64, py1 - py0 + 1)
+    bd.rectangle(
+        [px0 - max(1, int(round(2 * scale_factor))), py0, px1 + max(1, int(round(2 * scale_factor))), py1 + max(2, int(round(3 * scale_factor)))],
+        fill=(136, 129, 118, 255),
+    )
+
+    # 3. Cream archival cotton-rag open pages (un-shaded base; 3D curved lighting applied dynamically!)
+    pages = _make_textured_surface_rgb(pages_w, pages_h, (237, 232, 223), seed=1203, grad_top=2.0, grad_bot=-2.5, grain_std=1.5)
+    p_base_arr = np.asarray(pages, dtype=np.float32)
+    # Extract zero-mean cotton fiber grain so printed photographs absorb subtle paper texture too
+    paper_fiber = p_base_arr - np.mean(p_base_arr, axis=(0, 1), keepdims=True)
     pd = ImageDraw.Draw(pages)
-    mid = bw // 2
-    pd.line([(mid, 0), (mid, bh)], fill=(122, 116, 108), width=max(1, int(round(1.5 * scale_factor))))
-    pd.rectangle([0, 0, bw - 1, bh - 1], outline=(186, 180, 170), width=max(1, int(round(1.5 * scale_factor))))
+    mid = pages_w // 2
 
-    m_out = max(14, int(round(56 * scale_factor)))
-    m_in = max(12, int(round(48 * scale_factor)))
-    top_m = max(14, int(round(58 * scale_factor)))
-    bot_m = max(28, int(round(104 * scale_factor)))
+    m_out = max(14, int(round(54 * scale_factor)))
+    m_in = max(12, int(round(46 * scale_factor)))
+    top_m = max(14, int(round(56 * scale_factor)))
+    bot_m = max(28, int(round(100 * scale_factor)))
     slot_w = max(32, mid - m_out - m_in)
-    slot_h = max(32, bh - top_m - bot_m)
+    slot_h = max(32, pages_h - top_m - bot_m)
 
     def _fit_box(im: Image.Image, sw_b: int, sh_b: int) -> tuple[int, int]:
         a = im.width / max(1.0, float(im.height))
@@ -2785,50 +2989,306 @@ def _build_editorial_bookspread_assets(
             return max(16, int(round(sh_b * a))), sh_b
         return sw_b, max(16, int(round(sw_b / max(0.2, a))))
 
-    w1, h1 = _fit_box(p1, slot_w, slot_h)
-    w2, h2 = _fit_box(p2, slot_w, slot_h)
-    x1, y1 = bm_x + m_out + (slot_w - w1) // 2, bm_y + top_m + (slot_h - h1) // 2
-    x2, y2 = bm_x + mid + m_in + (slot_w - w2) // 2, bm_y + top_m + (slot_h - h2) // 2
-
-    pd.rectangle([x1 - bm_x - 2, y1 - bm_y - 2, x1 - bm_x + w1 + 1, y1 - bm_y + h1 + 1], outline=(178, 172, 162), width=1)
-    pd.rectangle([x2 - bm_x - 2, y2 - bm_y - 2, x2 - bm_x + w2 + 1, y2 - bm_y + h2 + 1], outline=(178, 172, 162), width=1)
+    def _print_photo_into_rag(img_in: Image.Image, ix: int, iy: int, iw: int, ih: int) -> None:
+        img_fit = ImageOps.fit(img_in, (iw, ih), method=Image.Resampling.LANCZOS)
+        arr_i = np.asarray(img_fit, dtype=np.float32)
+        fiber_roi = paper_fiber[iy : iy + ih, ix : ix + iw, :]
+        # Fine-art matte cotton-rag ink integration (keeps natural tones crisp while sitting inside paper fibers)
+        printed = arr_i * 0.978 + 4.8 + fiber_roi * 0.55
+        pages.paste(Image.fromarray(np.clip(printed, 0.0, 255.0).astype(np.uint8), mode="RGB"), (ix, iy))
+        # Blind-debossed plate impression (1px inner shadow top-left + subtle paper lip catchlight bottom-right)
+        pd.line([(ix - 1, iy - 1), (ix + iw, iy - 1)], fill=(176, 170, 160), width=1)
+        pd.line([(ix - 1, iy - 1), (ix - 1, iy + ih)], fill=(176, 170, 160), width=1)
+        pd.line([(ix, iy + ih), (ix + iw, iy + ih)], fill=(246, 242, 235), width=1)
+        pd.line([(ix + iw, iy), (ix + iw, iy + ih)], fill=(246, 242, 235), width=1)
 
     f_fol = _load_editorial_font(max(9, int(round(12 * scale_factor))), bold=False, serif=False)
-    pd.text((m_out, bh - max(12, int(round(38 * scale_factor)))), "01", font=f_fol, fill=(134, 128, 118))
-    pd.text((bw - m_out - max(14, int(round(22 * scale_factor))), bh - max(12, int(round(38 * scale_factor)))), "02", font=f_fol, fill=(134, 128, 118))
+    pd.text((m_out, pages_h - max(12, int(round(36 * scale_factor)))), "01", font=f_fol, fill=(138, 132, 122))
+    pd.text((pages_w - m_out - max(14, int(round(22 * scale_factor))), pages_h - max(12, int(round(36 * scale_factor)))), "02", font=f_fol, fill=(138, 132, 122))
 
     t_left = (kb.caption_title or "").strip()
     t_right = (kb.caption_subtitle or "").strip()
-    if t_left:
-        f_cap = _load_editorial_font(max(10, int(round(16 * scale_factor))), bold=True, serif=True, text=t_left)
-        lines_l = _wrap_editorial_text(pd, t_left, f_cap, slot_w, max_lines=1)
-        if lines_l:
-            pd.text((x1 - bm_x, y1 - bm_y + h1 + max(6, int(round(14 * scale_factor)))), lines_l[0], font=f_cap, fill=(36, 34, 32))
-    if t_right:
-        f_sub = _load_editorial_font(max(9, int(round(13 * scale_factor))), bold=False, serif=False, text=t_right)
-        lines_r = _wrap_editorial_text(pd, t_right, f_sub, slot_w, max_lines=2)
-        cy_r = y2 - bm_y + h2 + max(6, int(round(14 * scale_factor)))
-        for ln in lines_r:
-            pd.text((x2 - bm_x, cy_r), ln, font=f_sub, fill=(84, 80, 74))
-            cy_r += max(11, int(round(18 * scale_factor)))
 
-    table.paste(pages, (bm_x, bm_y))
-    p1_over = ImageOps.fit(p1, (max(32, int(round(w1 * 1.10))), max(32, int(round(h1 * 1.10)))), method=Image.Resampling.LANCZOS)
-    p2_over = ImageOps.fit(p2, (max(32, int(round(w2 * 1.10))), max(32, int(round(h2 * 1.10)))), method=Image.Resampling.LANCZOS)
+    if has_distinct_secondary:
+        # 4A. True Two-Photo Facing Album Spread (two distinct curated photographs permanently printed on pages 01 & 02)
+        w1, h1 = _fit_box(p1, slot_w, slot_h)
+        w2, h2 = _fit_box(p2, slot_w, slot_h)
+        lx1, ly1 = m_out + (slot_w - w1) // 2, top_m + (slot_h - h1) // 2
+        lx2, ly2 = mid + m_in + (slot_w - w2) // 2, top_m + (slot_h - h2) // 2
+        _print_photo_into_rag(p1, lx1, ly1, w1, h1)
+        _print_photo_into_rag(p2, lx2, ly2, w2, h2)
+        if t_left:
+            f_cap = _load_editorial_font(max(10, int(round(17 * scale_factor))), bold=True, serif=True, text=t_left)
+            lines_l = _wrap_editorial_text(pd, t_left, f_cap, slot_w, max_lines=1)
+            if lines_l:
+                pd.text((lx1, ly1 + h1 + max(7, int(round(16 * scale_factor)))), lines_l[0], font=f_cap, fill=(38, 35, 32))
+        if t_right:
+            f_sub = _load_editorial_font(max(9, int(round(13 * scale_factor))), bold=False, serif=False, text=t_right)
+            lines_r = _wrap_editorial_text(pd, t_right, f_sub, slot_w, max_lines=2)
+            cy_r = ly2 + h2 + max(7, int(round(17 * scale_factor)))
+            for ln in lines_r:
+                pd.text((lx2, cy_r), ln, font=f_sub, fill=(84, 79, 73))
+                cy_r += max(11, int(round(19 * scale_factor)))
+    else:
+        # 4B. Luxury Single-Plate Taschen / Kinfolk Monograph Spread:
+        #     Page 01 (left): generous minimalist museum typography & editorial plate note
+        #     Page 02 (right): single hero photograph printed large and proud (ZERO duplicated or head-cropped subcrops!)
+        hero_slot_w = max(32, mid - m_out - m_in + int(round(10 * scale_factor)))
+        hero_slot_h = max(32, pages_h - top_m - max(24, int(round(72 * scale_factor))))
+        w_hero, h_hero = _fit_box(p1, hero_slot_w, hero_slot_h)
+        lx_hero = mid + m_in + (hero_slot_w - w_hero) // 2
+        ly_hero = top_m + (hero_slot_h - h_hero) // 2
+        _print_photo_into_rag(p1, lx_hero, ly_hero, w_hero, h_hero)
+
+        # Left monograph typography page aligned harmoniously to the lower-middle third
+        tx_l = m_out + max(10, int(round(28 * scale_factor)))
+        tw_l = max(48, mid - tx_l - m_in - max(10, int(round(20 * scale_factor))))
+        eyebrow = _clean_editorial_badge(kb.camera_badge or "") or "MONOGRAPH  ·  PLATE 01"
+        f_eye = _load_editorial_font(max(8, int(round(11 * scale_factor))), bold=True, serif=False, text=eyebrow)
+        f_title = _load_editorial_font(max(14, int(round(32 * scale_factor))), bold=True, serif=True, text=t_left or "Selected Plate")
+        f_sub = _load_editorial_font(max(10, int(round(16 * scale_factor))), bold=False, serif=False, text=t_right or "")
+
+        title_lines = _wrap_editorial_text(pd, t_left or "Selected Plate", f_title, tw_l, max_lines=3)
+        sub_lines = _wrap_editorial_text(pd, t_right, f_sub, tw_l, max_lines=3) if t_right else []
+
+        block_h = (
+            max(16, int(round(26 * scale_factor)))
+            + max(12, int(round(18 * scale_factor)))
+            + len(title_lines) * max(18, int(round(40 * scale_factor)))
+            + (max(10, int(round(14 * scale_factor))) + len(sub_lines) * max(13, int(round(24 * scale_factor))) if sub_lines else 0)
+        )
+        cur_y = max(top_m + int(round(24 * scale_factor)), int(round(pages_h * 0.46 - block_h * 0.5)))
+
+        pd.text((tx_l, cur_y), eyebrow, font=f_eye, fill=(142, 134, 123))
+        cur_y += max(14, int(round(24 * scale_factor)))
+        rule_len = min(tw_l, max(24, int(round(58 * scale_factor))))
+        pd.line([(tx_l, cur_y), (tx_l + rule_len, cur_y)], fill=(176, 168, 156), width=max(1, int(round(1.4 * scale_factor))))
+        cur_y += max(14, int(round(24 * scale_factor)))
+
+        for ln in title_lines:
+            pd.text((tx_l, cur_y), ln, font=f_title, fill=(36, 33, 30))
+            cur_y += max(18, int(round(40 * scale_factor)))
+        if sub_lines:
+            cur_y += max(8, int(round(12 * scale_factor)))
+            for ln in sub_lines:
+                pd.text((tx_l, cur_y), ln, font=f_sub, fill=(92, 86, 79))
+                cur_y += max(13, int(round(24 * scale_factor)))
+
+    # Soft sewn binding seam + subtle bookbinder thread stitch accents + woven headband right along the gutter center
+    seam_w = max(1, int(round(1.4 * scale_factor)))
+    pd.line([(mid, 0), (mid, pages_h)], fill=(128, 121, 112), width=seam_w)
+    for st_frac in (0.18, 0.39, 0.61, 0.82):
+        sy_st = int(round(pages_h * st_frac))
+        st_len = max(3, int(round(8 * scale_factor)))
+        pd.line([(mid, sy_st - st_len), (mid, sy_st + st_len)], fill=(96, 90, 82), width=max(1, int(round(1.6 * scale_factor))))
+    pd.rectangle([0, 0, pages_w - 1, pages_h - 1], outline=(196, 190, 180), width=1)
+
+    # Paste archival open spread cleanly onto hardcover book canvas
+    book_img.paste(pages.convert("RGBA"), (px0, py0))
+
+    # Subtle woven bookbinder headband tucked at top & bottom center spine crease
+    hb_w = max(5, int(round(14 * scale_factor)))
+    hb_h = max(2, int(round(4 * scale_factor)))
+    bd.rectangle([mid_b - hb_w, py0 - hb_h, mid_b + hb_w, py0], fill=(154, 143, 128, 255))
+    bd.rectangle([mid_b - hb_w, py1 + 1, mid_b + hb_w, py1 + hb_h + 1], fill=(122, 112, 100, 255))
+
+    # 5. Precompute tabletop cast-shadow map (Z=0 world space matching table_rgb coords)
+    sh_img = Image.new("L", (width, height), 0)
+    sh_d = ImageDraw.Draw(sh_img)
+    # Book world footprint in table_rgb pixel coordinates
+    s_x0 = int(round((0.5 - half_bw_w / (2.0 * table_half_x)) * width))
+    s_x1 = int(round((0.5 + half_bw_w / (2.0 * table_half_x)) * width))
+    s_y0 = int(round((0.5 - half_bh_w / (2.0 * table_half_y)) * height))
+    s_y1 = int(round((0.5 + half_bh_w / (2.0 * table_half_y)) * height))
+    # Broad directional studio window cast shadow
+    sh_broad = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(sh_broad).rounded_rectangle(
+        [
+            s_x0 + int(round(10 * scale_factor)),
+            s_y0 + int(round(12 * scale_factor)),
+            s_x1 + int(round(20 * scale_factor)),
+            s_y1 + int(round(24 * scale_factor)),
+        ],
+        radius=max(4, int(round(8 * scale_factor))),
+        fill=148,
+    )
+    sh_broad = sh_broad.filter(ImageFilter.GaussianBlur(radius=max(8, int(round(26 * scale_factor)))))
+    # Tight contact ambient-occlusion shadow directly beneath hardcover boards
+    sh_d.rounded_rectangle(
+        [
+            s_x0 - int(round(2 * scale_factor)),
+            s_y0 + int(round(2 * scale_factor)),
+            s_x1 + int(round(4 * scale_factor)),
+            s_y1 + int(round(6 * scale_factor)),
+        ],
+        radius=max(3, int(round(6 * scale_factor))),
+        fill=186,
+    )
+    sh_contact = sh_img.filter(ImageFilter.GaussianBlur(radius=max(3, int(round(7 * scale_factor)))))
+    sh_combined = np.clip(
+        np.maximum(np.asarray(sh_broad, dtype=np.float32), np.asarray(sh_contact, dtype=np.float32)),
+        0.0,
+        220.0,
+    ).astype(np.uint8)
+    shadow_l = Image.fromarray(sh_combined, mode="L")
+
+    # Exact normalized page bounds inside book_rgba (u, v in [-1, 1]) for smooth 3D gull-wing curvature
+    page_u_max = float(pages_w) / max(1.0, float(bw))
+    board_u_edge = float(blk_x1 - blk_x0 + 1) / max(1.0, float(bw))
+    page_v_min = 2.0 * (float(py0) / max(1.0, float(bh))) - 1.0
+    page_v_max = 2.0 * (float(py1) / max(1.0, float(bh))) - 1.0
+    board_v_min = 2.0 * (float(blk_y0) / max(1.0, float(bh))) - 1.0
+    board_v_max = 2.0 * (float(blk_y1) / max(1.0, float(bh))) - 1.0
 
     return {
         "table_rgb": table,
-        "p1_over": p1_over,
-        "p2_over": p2_over,
-        "x1": x1,
-        "y1": y1,
-        "w1": w1,
-        "h1": h1,
-        "x2": x2,
-        "y2": y2,
-        "w2": w2,
-        "h2": h2,
+        "book_rgba": book_img,
+        "shadow_l": shadow_l,
+        "half_bw_w": half_bw_w,
+        "half_bh_w": half_bh_w,
+        "table_half_x": table_half_x,
+        "table_half_y": table_half_y,
+        "page_u_max": page_u_max,
+        "board_u_edge": board_u_edge,
+        "page_v_min": page_v_min,
+        "page_v_max": page_v_max,
+        "board_v_min": board_v_min,
+        "board_v_max": board_v_max,
+        "aspect": aspect,
     }
+
+
+def _render_editorial_bookspread_cpu(
+    bs: dict[str, Any],
+    width: int,
+    height: int,
+    eased: float,
+) -> Image.Image:
+    """CPU reference renderer for the photorealistic 3D hardcover photo album (exact parity with GPU)."""
+    cam = _editorial_bookspread_camera_params(eased)
+    cam_pos = cam["cam_pos"]
+    right = cam["right"]
+    down = cam["down"]
+    fwd = cam["fwd"]
+    f_len = float(cam["f_len"])
+    light = cam["light"]
+    sh_dx = float(cam["sh_dx"])
+    sh_dy = float(cam["sh_dy"])
+
+    aspect = float(bs["aspect"])
+    half_bw_w = float(bs["half_bw_w"])
+    half_bh_w = float(bs["half_bh_w"])
+    table_half_x = float(bs["table_half_x"])
+    table_half_y = float(bs["table_half_y"])
+    page_u_max = float(bs["page_u_max"])
+    board_u_edge = float(bs["board_u_edge"])
+    page_v_min = float(bs["page_v_min"])
+    page_v_max = float(bs["page_v_max"])
+    board_v_min = float(bs["board_v_min"])
+    board_v_max = float(bs["board_v_max"])
+
+    sx = ((np.arange(width, dtype=np.float32) + 0.5) / float(width) - 0.5) * aspect
+    sy = ((np.arange(height, dtype=np.float32) + 0.5) / float(height) - 0.5)
+    sx_g = sx[None, :]
+    sy_g = sy[:, None]
+
+    dx = f_len * fwd[0] + sx_g * right[0] + sy_g * down[0]
+    dy = f_len * fwd[1] + sx_g * right[1] + sy_g * down[1]
+    dz = f_len * fwd[2] + sx_g * right[2] + sy_g * down[2]
+    inv_len = 1.0 / np.sqrt(np.maximum(1e-10, dx * dx + dy * dy + dz * dz))
+    dx *= inv_len
+    dy *= inv_len
+    dz *= inv_len
+    dz_safe = np.minimum(dz, -1e-4)
+
+    # 1. Intersect tabletop plane Z = 0
+    t0 = -cam_pos[2] / dz_safe
+    x0 = cam_pos[0] + t0 * dx
+    y0 = cam_pos[1] + t0 * dy
+
+    table_arr = np.asarray(bs["table_rgb"], dtype=np.float32)
+    shadow_arr = np.asarray(bs["shadow_l"], dtype=np.float32)
+    book_arr = np.asarray(bs["book_rgba"], dtype=np.float32)
+
+    tgx = np.clip(x0 / table_half_x, -1.0, 1.0)
+    tgy = np.clip(y0 / table_half_y, -1.0, 1.0)
+    bg_rgb = _bilinear_sample_np(table_arr, tgx, tgy)
+
+    sgx = (x0 - sh_dx) / table_half_x
+    sgy = (y0 - sh_dy) / table_half_y
+    sh_val = _bilinear_sample_np(shadow_arr, sgx, sgy) / 255.0
+    bg_rgb = bg_rgb * (1.0 - 0.80 * sh_val[..., None])
+
+    # 2. 3-iteration exact relief-mapping intersection with 3D curved hardcover album surface
+    def _eval_book_z(u_in: np.ndarray, v_in: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        abs_u = np.abs(u_in)
+        s = np.clip(abs_u / max(1e-4, page_u_max), 0.0, 1.0)
+        h_arch = (1.0 - np.exp(-((s / 0.145) ** 1.45))) * (1.0 - 0.22 * ((s - 0.34) ** 2))
+        z_page = 0.012 + 0.046 * h_arch
+
+        # Smooth ramp from top page down across stacked page edges to hardcover board (Z=0.008)
+        u_ramp = 1.0 - np.clip((abs_u - page_u_max) / max(1e-4, board_u_edge - page_u_max), 0.0, 1.0)
+        v_top_ramp = 1.0 - np.clip((page_v_min - v_in) / max(1e-4, page_v_min - board_v_min), 0.0, 1.0)
+        v_bot_ramp = 1.0 - np.clip((v_in - page_v_max) / max(1e-4, board_v_max - page_v_max), 0.0, 1.0)
+        page_env = u_ramp * v_top_ramp * v_bot_ramp
+        in_board = ((abs_u <= 1.0) & (np.abs(v_in) <= 1.0)).astype(np.float32)
+        z_h = (0.008 + (z_page - 0.008) * page_env) * in_board
+        return z_h, s, page_env
+
+    xb, yb = x0, y0
+    for _ in range(3):
+        ub = xb / half_bw_w
+        vb = yb / half_bh_w
+        zh, _, _ = _eval_book_z(ub, vb)
+        tk = (zh - cam_pos[2]) / dz_safe
+        xb = cam_pos[0] + tk * dx
+        yb = cam_pos[1] + tk * dy
+
+    ub = xb / half_bw_w
+    vb = yb / half_bh_w
+    _, s_fin, page_env = _eval_book_z(ub, vb)
+
+    # Sample RGBA open book at curved 3D coordinates
+    bk_rgba = _bilinear_sample_np(book_arr, ub, vb)
+    bk_rgb = bk_rgba[..., :3]
+    bk_a = np.clip(bk_rgba[..., 3:4] / 255.0, 0.0, 1.0)
+
+    # 3. Physically-based 3D curved-page lighting (applied continuously across BOTH cotton paper & printed ink!)
+    eps = 0.006
+    s_p = np.clip(s_fin + eps, 0.0, 1.0)
+    s_m = np.clip(s_fin - eps, 0.0, 1.0)
+    hp = (1.0 - np.exp(-((s_p / 0.145) ** 1.45))) * (1.0 - 0.22 * ((s_p - 0.34) ** 2))
+    hm = (1.0 - np.exp(-((s_m / 0.145) ** 1.45))) * (1.0 - 0.22 * ((s_m - 0.34) ** 2))
+    dh_ds = (hp - hm) / np.maximum(1e-4, s_p - s_m)
+    slope_x = np.sign(ub) * (0.046 / max(1e-4, page_u_max * half_bw_w)) * dh_ds * page_env
+    nx_s = -slope_x
+    nz_s = np.ones_like(nx_s)
+    inv_n = 1.0 / np.sqrt(nx_s * nx_s + 1.0)
+    nx_s *= inv_n
+    nz_s *= inv_n
+
+    # Soft studio window diffuse wrap illumination
+    ndotl = np.clip(nx_s * light[0] + nz_s * light[2], 0.0, 1.0)
+    diff = 0.79 + 0.27 * ndotl
+
+    # Deep physical spine-valley ambient occlusion inside open pages
+    ao = 1.0 - 0.31 * np.exp(-((s_fin / 0.052) ** 1.45)) * page_env
+
+    # Gentle natural window light falloff across the open spread
+    win_grad = 1.0 + 0.045 * (-ub * 0.65 - vb * 0.35)
+
+    # Soft satin cotton-rag Blinn-Phong specular sheen gliding across curved pages & printed photos
+    hx = light[0] - dx
+    hy = light[1] - dy
+    hz = light[2] - dz
+    inv_h = 1.0 / np.sqrt(np.maximum(1e-8, hx * hx + hy * hy + hz * hz))
+    ndoth = np.clip((nx_s * hx + nz_s * hz) * inv_h, 0.0, 1.0)
+    spec = (ndoth ** 16.0) * 14.0 * (0.30 + 0.70 * page_env) * ao
+    spec_rgb = np.stack((spec * 1.0, spec * 0.96, spec * 0.90), axis=-1)
+
+    lit_book = np.clip(bk_rgb * (diff * ao * win_grad)[..., None] + spec_rgb, 0.0, 255.0)
+    out_rgb = bg_rgb * (1.0 - bk_a) + lit_book * bk_a
+    return Image.fromarray(np.clip(out_rgb, 0.0, 255.0).astype(np.uint8), mode="RGB")
 
 
 def _build_gallery_wall_triptych_assets(
@@ -4934,25 +5394,7 @@ def _render_photo_frame_from_context(
         frame.paste(d_crop, (sg["dx"], sg["dy"]))
 
     elif mode == "editorial_bookspread":
-        bs = ctx["bookspread"]
-        board = bs["table_rgb"].copy()
-        c1 = _crop_plane_clamped(bs["p1_over"], (bs["w1"], bs["h1"]), 1.00 + 0.052 * eased, 0.50, 0.47, resample_mode)
-        c2 = _crop_plane_clamped(bs["p2_over"], (bs["w2"], bs["h2"]), 1.052 - 0.044 * eased, 0.50, 0.50, resample_mode)
-        board.paste(c1, (bs["x1"], bs["y1"]))
-        board.paste(c2, (bs["x2"], bs["y2"]))
-        frame = _crop_plane_clamped(
-            board, (width, height), 1.00 + 0.032 * eased, 0.50 + 0.008 * (eased - 0.5), 0.50, resample_mode
-        )
-        # Subtle warm moving daylight wash across open book pages
-        qw, qh = max(48, width // 4), max(27, height // 4)
-        yy_g, xx_g = np.mgrid[0:qh, 0:qw].astype(np.float32)
-        nx_g = xx_g / max(1.0, float(qw - 1))
-        ny_g = yy_g / max(1.0, float(qh - 1))
-        beam = np.exp(-(((nx_g - (0.28 + 0.35 * eased)) / 0.42) ** 2 + ((ny_g - 0.30) / 0.55) ** 2))
-        beam_u8 = (np.clip(beam * 12.0, 0.0, 255.0)).astype(np.uint8)
-        beam_full = np.asarray(Image.fromarray(beam_u8, mode="L").resize((width, height), Image.Resampling.BILINEAR), dtype=np.float32)
-        f_arr = np.clip(np.asarray(frame, dtype=np.float32) + beam_full[:, :, None], 0.0, 255.0).astype(np.uint8)
-        frame = Image.fromarray(f_arr, mode="RGB")
+        frame = _render_editorial_bookspread_cpu(ctx["bookspread"], width, height, eased)
 
     elif mode == "gallery_wall_triptych":
         gw = ctx["gallery_wall"]

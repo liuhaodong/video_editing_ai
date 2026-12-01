@@ -1508,6 +1508,11 @@ def render_timeline(
                     "mux_norm": "tv_norot_v2",
                     "stab_v": "crop_v2" if has_stab else "",
                     **({"dec_v": "sw_clean_v1"} if item.type == "video" else {}),
+                    **(
+                        {"book_v": "3d_linen_v2"}
+                        if (item.ken_burns and item.ken_burns.mode == "editorial_bookspread")
+                        else {}
+                    ),
                     "item": item.model_dump(mode="json"),
                     "fx": [f.model_dump(mode="json") for f in clip_fxs],
                     "seg_broll": [

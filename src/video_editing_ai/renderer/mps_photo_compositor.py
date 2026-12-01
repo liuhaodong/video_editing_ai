@@ -478,9 +478,17 @@ class MPSPhotoCompositor:
             t["sw_det_over"] = self._up(sg["det_over"], "RGB")
         elif mode == "editorial_bookspread":
             bs = ctx["bookspread"]
-            t["bs_table_rgb"] = self._up(bs["table_rgb"], "RGB")
-            t["bs_p1_over"] = self._up(bs["p1_over"], "RGB")
-            t["bs_p2_over"] = self._up(bs["p2_over"], "RGB")
+            t["bs_table_rgb"] = _pil_to_tensor(bs["table_rgb"], self.device, torch.float32, "RGB")
+            t["bs_book_rgba"] = _pil_to_tensor(bs["book_rgba"], self.device, torch.float32, "RGBA")
+            t["bs_shadow_l"] = _pil_to_tensor(bs["shadow_l"], self.device, torch.float32, "L")
+            aspect = float(bs["aspect"])
+            t["bs_sx"] = (
+                (torch.arange(self.width, device=self.device, dtype=torch.float32) + 0.5) / float(self.width) - 0.5
+            ).view(1, 1, self.width) * aspect
+            t["bs_sy"] = (
+                (torch.arange(self.height, device=self.device, dtype=torch.float32) + 0.5) / float(self.height) - 0.5
+            ).view(1, self.height, 1)
+            t["bs_spec_tint"] = torch.tensor([1.0, 0.96, 0.90], device=self.device, dtype=torch.float32).view(1, 3, 1, 1)
         elif mode == "gallery_wall_triptych":
             t["gw_wall_rgb"] = self._up(ctx["gallery_wall"]["wall_rgb"], "RGB")
         elif mode == "archival_lightbox_strip":
@@ -1403,24 +1411,128 @@ class MPSPhotoCompositor:
             return canvas
 
         if mode == "editorial_bookspread":
+            from .ken_burns import _editorial_bookspread_camera_params
+
             bs = ctx["bookspread"]
-            x1, y1, w1, h1 = int(bs["x1"]), int(bs["y1"]), int(bs["w1"]), int(bs["h1"])
-            x2, y2, w2, h2 = int(bs["x2"]), int(bs["y2"]), int(bs["w2"]), int(bs["h2"])
-            board_batch = tex["bs_table_rgb"].expand(batch_n, -1, -1, -1).clone()
-            c1 = self._crop_plane_batch(tex["bs_p1_over"], (w1, h1), [1.00 + 0.052 * e for e in eased_list], [0.50] * batch_n, [0.47] * batch_n)
-            c2 = self._crop_plane_batch(tex["bs_p2_over"], (w2, h2), [1.052 - 0.044 * e for e in eased_list], [0.50] * batch_n, [0.50] * batch_n)
-            board_batch[:, :, y1 : y1 + h1, x1 : x1 + w1] = c1
-            board_batch[:, :, y2 : y2 + h2, x2 : x2 + w2] = c2
-            out = self._crop_plane_batch(
-                board_batch, (w, h), [1.00 + 0.032 * e for e in eased_list], [0.50 + 0.008 * (e - 0.5) for e in eased_list], [0.50] * batch_n
-            )
-            qw, qh = max(48, w // 4), max(27, h // 4)
-            ny_q = torch.linspace(0.0, 1.0, qh, device=self.device, dtype=torch.float32).view(1, 1, qh, 1)
-            nx_q = torch.linspace(0.0, 1.0, qw, device=self.device, dtype=torch.float32).view(1, 1, 1, qw)
-            e_t = torch.tensor(eased_list, device=self.device, dtype=torch.float32).view(batch_n, 1, 1, 1)
-            beam_q = torch.exp(-(((nx_q - (0.28 + 0.35 * e_t)) / 0.42) ** 2 + ((ny_q - 0.30) / 0.55) ** 2)) * 12.0
-            beam_full = F.interpolate(beam_q, size=(h, w), mode="bilinear", align_corners=False).to(dtype=self.work_dtype)
-            return (out + beam_full).clamp(0.0, 255.0)
+            half_bw_w = float(bs["half_bw_w"])
+            half_bh_w = float(bs["half_bh_w"])
+            table_half_x = float(bs["table_half_x"])
+            table_half_y = float(bs["table_half_y"])
+            page_u_max = float(bs["page_u_max"])
+            board_u_edge = float(bs["board_u_edge"])
+            page_v_min = float(bs["page_v_min"])
+            page_v_max = float(bs["page_v_max"])
+            board_v_min = float(bs["board_v_min"])
+            board_v_max = float(bs["board_v_max"])
+
+            sx_g = tex["bs_sx"]
+            sy_g = tex["bs_sy"]
+            table_src = tex["bs_table_rgb"]
+            book_src = tex["bs_book_rgba"]
+            shadow_src = tex["bs_shadow_l"]
+            spec_tint = tex["bs_spec_tint"]
+            inv_page_u = 1.0 / max(1e-4, page_u_max)
+            inv_u_ramp = 1.0 / max(1e-4, board_u_edge - page_u_max)
+            inv_vt_ramp = 1.0 / max(1e-4, page_v_min - board_v_min)
+            inv_vb_ramp = 1.0 / max(1e-4, board_v_max - page_v_max)
+            slope_scale = 0.046 / max(1e-4, page_u_max * half_bw_w)
+
+            out = torch.empty((batch_n, 3, h, w), device=self.device, dtype=self.work_dtype)
+            # Micro-chunk frame-by-frame to bound 4K float32 grid_sample VRAM cleanly
+            for b, eased in enumerate(eased_list):
+                cam = _editorial_bookspread_camera_params(eased)
+                cx_p, cy_p, cz_p = float(cam["cam_pos"][0]), float(cam["cam_pos"][1]), float(cam["cam_pos"][2])
+                rx, ry, rz = float(cam["right"][0]), float(cam["right"][1]), float(cam["right"][2])
+                ux, uy, uz = float(cam["down"][0]), float(cam["down"][1]), float(cam["down"][2])
+                fx, fy, fz = float(cam["fwd"][0]), float(cam["fwd"][1]), float(cam["fwd"][2])
+                f_len = float(cam["f_len"])
+                lx, ly, lz = float(cam["light"][0]), float(cam["light"][1]), float(cam["light"][2])
+                sh_dx, sh_dy = float(cam["sh_dx"]), float(cam["sh_dy"])
+
+                dx = f_len * fx + sx_g * rx + sy_g * ux
+                dy = f_len * fy + sx_g * ry + sy_g * uy
+                dz = f_len * fz + sx_g * rz + sy_g * uz
+                inv_len = torch.rsqrt((dx * dx + dy * dy + dz * dz).clamp_(min=1e-10))
+                dx = dx * inv_len
+                dy = dy * inv_len
+                dz = dz * inv_len
+                dz_safe = dz.clamp(max=-1e-4)
+
+                # 1. Intersect walnut tabletop Z = 0 + soft studio cast shadow
+                t0 = -cz_p / dz_safe
+                x0 = cx_p + t0 * dx
+                y0 = cy_p + t0 * dy
+
+                t_grid = torch.stack(((x0 / table_half_x).clamp(-1.0, 1.0), (y0 / table_half_y).clamp(-1.0, 1.0)), dim=-1)
+                bg_rgb = F.grid_sample(table_src, t_grid, mode="bilinear", padding_mode="zeros", align_corners=False)
+
+                s_grid = torch.stack(((x0 - sh_dx) / table_half_x, (y0 - sh_dy) / table_half_y), dim=-1)
+                sh_val = F.grid_sample(shadow_src, s_grid, mode="bilinear", padding_mode="zeros", align_corners=False) / 255.0
+                bg_rgb = bg_rgb * (1.0 - 0.80 * sh_val)
+
+                # 2. 3-iteration exact parallax relief-mapping onto curved 3D open hardcover album
+                xb, yb = x0, y0
+                for _ in range(3):
+                    ub = xb / half_bw_w
+                    vb = yb / half_bh_w
+                    abs_u = ub.abs()
+                    s_c = (abs_u * inv_page_u).clamp(0.0, 1.0)
+                    h_arch = (1.0 - torch.exp(-torch.pow(s_c / 0.145, 1.45))) * (1.0 - 0.22 * (s_c - 0.34) ** 2)
+                    z_page = 0.012 + 0.046 * h_arch
+                    u_ramp = 1.0 - ((abs_u - page_u_max) * inv_u_ramp).clamp(0.0, 1.0)
+                    vt_ramp = 1.0 - ((page_v_min - vb) * inv_vt_ramp).clamp(0.0, 1.0)
+                    vb_ramp = 1.0 - ((vb - page_v_max) * inv_vb_ramp).clamp(0.0, 1.0)
+                    p_env = u_ramp * vt_ramp * vb_ramp
+                    in_bd = ((abs_u <= 1.0) & (vb.abs() <= 1.0)).to(dtype=torch.float32)
+                    zh = (0.008 + (z_page - 0.008) * p_env) * in_bd
+                    tk = (zh - cz_p) / dz_safe
+                    xb = cx_p + tk * dx
+                    yb = cy_p + tk * dy
+
+                ub = xb / half_bw_w
+                vb = yb / half_bh_w
+                abs_u = ub.abs()
+                s_fin = (abs_u * inv_page_u).clamp(0.0, 1.0)
+                u_ramp = 1.0 - ((abs_u - page_u_max) * inv_u_ramp).clamp(0.0, 1.0)
+                vt_ramp = 1.0 - ((page_v_min - vb) * inv_vt_ramp).clamp(0.0, 1.0)
+                vb_ramp = 1.0 - ((vb - page_v_max) * inv_vb_ramp).clamp(0.0, 1.0)
+                page_env = u_ramp * vt_ramp * vb_ramp
+
+                b_grid = torch.stack((ub, vb), dim=-1)
+                bk_rgba = F.grid_sample(book_src, b_grid, mode="bilinear", padding_mode="zeros", align_corners=False)
+                bk_rgb = bk_rgba[:, :3]
+                bk_a = (bk_rgba[:, 3:4] / 255.0).clamp(0.0, 1.0)
+
+                # 3. Physically-based 3D curved lighting across BOTH cotton-rag paper & printed photos
+                eps = 0.006
+                s_p = (s_fin + eps).clamp(0.0, 1.0)
+                s_m = (s_fin - eps).clamp(0.0, 1.0)
+                hp = (1.0 - torch.exp(-torch.pow(s_p / 0.145, 1.45))) * (1.0 - 0.22 * (s_p - 0.34) ** 2)
+                hm = (1.0 - torch.exp(-torch.pow(s_m / 0.145, 1.45))) * (1.0 - 0.22 * (s_m - 0.34) ** 2)
+                dh_ds = (hp - hm) / (s_p - s_m).clamp(min=1e-4)
+                slope_x = torch.sign(ub) * slope_scale * dh_ds * page_env
+                nx_s = -slope_x
+                inv_n = torch.rsqrt(nx_s * nx_s + 1.0)
+                nx_s = nx_s * inv_n
+                nz_s = inv_n
+
+                ndotl = (nx_s * lx + nz_s * lz).clamp(0.0, 1.0)
+                diff = 0.79 + 0.27 * ndotl
+                ao = 1.0 - 0.31 * torch.exp(-torch.pow(s_fin / 0.052, 1.45)) * page_env
+                win_grad = 1.0 + 0.045 * (-ub * 0.65 - vb * 0.35)
+
+                hx = lx - dx
+                hy = ly - dy
+                hz = lz - dz
+                inv_h = torch.rsqrt((hx * hx + hy * hy + hz * hz).clamp_(min=1e-8))
+                ndoth = ((nx_s * hx + nz_s * hz) * inv_h).clamp(0.0, 1.0)
+                spec = torch.pow(ndoth, 16.0) * 14.0 * (0.30 + 0.70 * page_env) * ao
+
+                shade = (diff * ao * win_grad).unsqueeze(1)
+                lit_book = (bk_rgb * shade + spec.unsqueeze(1) * spec_tint).clamp(0.0, 255.0)
+                comp_f = (bg_rgb * (1.0 - bk_a) + lit_book * bk_a).clamp(0.0, 255.0)
+                out[b : b + 1] = comp_f.to(dtype=self.work_dtype)
+            return out
 
         if mode == "gallery_wall_triptych":
             gw = ctx["gallery_wall"]
