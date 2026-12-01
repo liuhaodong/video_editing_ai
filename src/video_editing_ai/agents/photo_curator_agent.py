@@ -547,7 +547,13 @@ class PhotoCuratorAgent(BaseEditingAgent):
         active_selects = [it for it in selected_items if it.subclip_id not in absorbed_partner_ids]
         default_fx_map: dict[str, str] = {
             "swiss_monograph_grid": "none",
-            "editorial_bookspread": "fine_art_rag_texture",
+            "editorial_bookspread": "none",
+            "museum_easel_studio": "none",
+            "analog_projector_slide": "none",
+            "linen_portfolio_box": "none",
+            "film_contact_loupe_3d": "none",
+            "sunlit_glass_vitrine": "none",
+            "darkroom_tray_ripples": "none",
             "gallery_wall_triptych": "none",
             "archival_lightbox_strip": "nostalgic_film_grain",
             "optical_tilt_shift": "none",
@@ -555,13 +561,13 @@ class PhotoCuratorAgent(BaseEditingAgent):
             "cinema_gate_reveal": "none",
             "prism_glass_refraction": "none",
             "venetian_sunbeam_pan": "none",
-            "vintage_postcard_deck": "fine_art_rag_texture",
+            "vintage_postcard_deck": "none",
             "viewfinder_shutter_snap": "none",
             "accordion_leporello_fold": "fine_art_rag_texture",
             "film_strip_sprocket_glide": "nostalgic_film_grain",
             "museum_acrylic_float": "none",
             "kinetic_triptych_reveal": "none",
-            "passepartout_shadowbox": "architectural_window_dapple",
+            "passepartout_shadowbox": "none",
             "kinfolk_linen_folio": "fine_art_rag_texture",
             "panoramic_frieze_scroll": "none",
             "atelier_layered_duo": "golden_light_leak",
@@ -570,7 +576,7 @@ class PhotoCuratorAgent(BaseEditingAgent):
             "parallax_gallery": "museum_spotlight",
             "editorial_magazine": "fine_art_rag_texture",
             "curator_loupe": "velvet_vignette_rembrandt",
-            "polaroid_scrapbook": "nostalgic_film_grain",
+            "polaroid_scrapbook": "none",
             "triptych_cinematic": "fine_art_rag_texture",
             "cinema_anamorphic": "anamorphic_streak",
             "contact_sheet_zoom": "nostalgic_film_grain",
@@ -596,6 +602,12 @@ class PhotoCuratorAgent(BaseEditingAgent):
             client_modes = [
                 "swiss_monograph_grid",
                 "editorial_bookspread",
+                "museum_easel_studio",
+                "analog_projector_slide",
+                "linen_portfolio_box",
+                "film_contact_loupe_3d",
+                "sunlit_glass_vitrine",
+                "darkroom_tray_ripples",
                 "gallery_wall_triptych",
                 "archival_lightbox_strip",
                 "optical_tilt_shift",
@@ -683,6 +695,9 @@ class PhotoCuratorAgent(BaseEditingAgent):
             if sel_sc.orientation == "portrait":
                 structural_prefs = [
                     "editorial_bookspread",
+                    "museum_easel_studio",
+                    "linen_portfolio_box",
+                    "sunlit_glass_vitrine",
                     "kinfolk_linen_folio",
                     "museum_acrylic_float",
                     "passepartout_shadowbox",
@@ -713,6 +728,12 @@ class PhotoCuratorAgent(BaseEditingAgent):
             else:
                 structural_prefs = [
                     "swiss_monograph_grid",
+                    "analog_projector_slide",
+                    "museum_easel_studio",
+                    "linen_portfolio_box",
+                    "film_contact_loupe_3d",
+                    "sunlit_glass_vitrine",
+                    "darkroom_tray_ripples",
                     "cinema_gate_reveal",
                     "optical_tilt_shift",
                     "darkroom_developer_reveal",
@@ -846,6 +867,12 @@ class PhotoCuratorAgent(BaseEditingAgent):
                     "film_strip_sprocket_glide",
                     "museum_acrylic_float",
                     "kinetic_triptych_reveal",
+                    "museum_easel_studio",
+                    "analog_projector_slide",
+                    "linen_portfolio_box",
+                    "film_contact_loupe_3d",
+                    "sunlit_glass_vitrine",
+                    "darkroom_tray_ripples",
                 )
                 else "crossfade"
             )

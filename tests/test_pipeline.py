@@ -779,6 +779,12 @@ def test_premium_photo_effects_modes_and_finishers(tmp_path: Path) -> None:
         ("film_strip_sprocket_glide", "none"),
         ("museum_acrylic_float", "none"),
         ("kinetic_triptych_reveal", "none"),
+        ("museum_easel_studio", "none"),
+        ("analog_projector_slide", "none"),
+        ("linen_portfolio_box", "none"),
+        ("film_contact_loupe_3d", "none"),
+        ("sunlit_glass_vitrine", "none"),
+        ("darkroom_tray_ripples", "none"),
     ]
     assert {m for m, _ in modes_and_finishers} == set(VALID_PHOTO_MODES)
     covered_fx = {fx for _, fx in modes_and_finishers}

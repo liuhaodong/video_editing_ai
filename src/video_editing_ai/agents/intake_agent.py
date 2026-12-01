@@ -283,7 +283,13 @@ def generate_intake_questions(
             question="3. Premium Photo Presentation Effects Suite (Multi-Select — Pick all styles to choreograph across chapters)",
             options=[
                 "swiss_monograph_grid (Recommended) — Taschen / Mack Books 64/36 Swiss Architectural Spread + Live Synchronized Macro Detail Inset",
-                "editorial_bookspread (Recommended) — Open Hardcover Art-Book Spread with Realistic 3D Concave Center-Spine Lighting",
+                "editorial_bookspread (Recommended) — Photorealistic 3D Linen-Bound Hardcover Coffee-Table Album on Oiled Walnut Desk",
+                "museum_easel_studio (Recommended) — 3D Mitered Oak & Brass Gallery Frame Leaning on Sunlit Studio Console with Drifting Foliage Shadows",
+                "analog_projector_slide (Recommended) — 35mm Leica Slide Optically Projected onto Warm Textured Plaster Wall with Focus Lock & Dust Motes",
+                "linen_portfolio_box (Recommended) — Open Belgian Linen Archival Clamshell Box on Walnut Desk with Stacked Deckle-Edge Rag Prints & Silk Ribbon",
+                "film_contact_loupe_3d (Recommended) — 3D Angled 5000K Backlit Darkroom Lightbox with 120 Film Strip & Gliding Convex Brass Optical Loupe",
+                "sunlit_glass_vitrine (Recommended) — Recessed Matted Print Beneath Crystal-Clear Beveled Architectural Glass Top with Live 3D Sky Parallax",
+                "darkroom_tray_ripples (Recommended) — Fiber-Base Archival Print Submerged in Glazed Ceramic Darkroom Tray with Refractive Liquid Ripples",
                 "gallery_wall_triptych (Recommended) — Tate Modern Museum Hanging-Wall Trio with 3 Directional Overhead Track-Light Cones",
                 "archival_lightbox_strip (Recommended) — Backlit 120 Medium-Format Positive Film Strip on 5000K Obsidian Darkroom Light Table",
                 "optical_tilt_shift (Recommended) — Zero-Artifact 4x5 Large-Format Scheimpflug Optical Plane-of-Focus Sweep",
@@ -320,7 +326,9 @@ def generate_intake_questions(
                 "full_bleed — Full-Screen 16:9 Crop with Classic Ken Burns Pan/Zoom",
             ],
             default_answer=(
-                "swiss_monograph_grid,editorial_bookspread,gallery_wall_triptych,archival_lightbox_strip,"
+                "swiss_monograph_grid,editorial_bookspread,museum_easel_studio,analog_projector_slide,"
+                "linen_portfolio_box,film_contact_loupe_3d,sunlit_glass_vitrine,darkroom_tray_ripples,"
+                "gallery_wall_triptych,archival_lightbox_strip,"
                 "optical_tilt_shift,darkroom_developer_reveal,cinema_gate_reveal,prism_glass_refraction,"
                 "venetian_sunbeam_pan,vintage_postcard_deck,viewfinder_shutter_snap,accordion_leporello_fold,"
                 "film_strip_sprocket_glide,museum_acrylic_float,kinetic_triptych_reveal,"
@@ -334,6 +342,12 @@ def generate_intake_questions(
             recommended_options=[
                 "swiss_monograph_grid",
                 "editorial_bookspread",
+                "museum_easel_studio",
+                "analog_projector_slide",
+                "linen_portfolio_box",
+                "film_contact_loupe_3d",
+                "sunlit_glass_vitrine",
+                "darkroom_tray_ripples",
                 "gallery_wall_triptych",
                 "archival_lightbox_strip",
                 "optical_tilt_shift",
@@ -542,6 +556,12 @@ def _resolve_photo_suite_answers(
         else [
             "swiss_monograph_grid",
             "editorial_bookspread",
+            "museum_easel_studio",
+            "analog_projector_slide",
+            "linen_portfolio_box",
+            "film_contact_loupe_3d",
+            "sunlit_glass_vitrine",
+            "darkroom_tray_ripples",
             "gallery_wall_triptych",
             "archival_lightbox_strip",
             "optical_tilt_shift",

@@ -4200,6 +4200,9 @@ def _prepare_photo_scene_context(
         "cinema_gate_reveal",
         "vintage_postcard_deck",
         "viewfinder_shutter_snap",
+        "polaroid_scrapbook",
+        "linen_portfolio_box",
+        "sunlit_glass_vitrine",
     )
     has_card = bool(kb.caption_title and kb.caption_title.strip()) and (mode not in _integrated_caption_modes)
     card_fg: Optional[Image.Image] = None
@@ -4259,7 +4262,40 @@ def _prepare_photo_scene_context(
         ),
     }
 
-    if mode == "diptych_frame":
+    from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, build_physical_3d_scene_assets
+
+    if mode in ALL_PHYSICAL_3D_MODES:
+        pal = _resolve_surface_palette(raw_primary, kb)
+        ctx["surface_palette"] = pal["name"]
+        salient_uv = _detect_photo_salient_point(
+            raw_primary, kb.end_center if kb.end_center != (0.5, 0.48) else kb.start_center
+        )
+        ctx["physical_3d"] = build_physical_3d_scene_assets(
+            mode=mode,
+            raw_primary=raw_primary,
+            kb=kb,
+            width=width,
+            height=height,
+            scale_factor=scale_factor,
+            pal=pal,
+            focal_uv=salient_uv,
+            load_font_fn=_load_editorial_font,
+            wrap_text_fn=_wrap_editorial_text,
+            clean_badge_fn=_clean_editorial_badge,
+            load_secondary_fn=(
+                lambda: _load_graded_photo_rgb(kb.secondary_source, color_grade_fx, max_dim=photo_max_dim)
+                if (kb.secondary_source and Path(kb.secondary_source).exists())
+                else None
+            ),
+            load_tertiary_fn=(
+                lambda: _load_graded_photo_rgb(kb.tertiary_source, color_grade_fx, max_dim=photo_max_dim)
+                if (kb.tertiary_source and Path(kb.tertiary_source).exists())
+                else None
+            ),
+            make_surface_fn=_make_textured_surface_rgb,
+        )
+
+    elif mode == "diptych_frame":
         sec_path = kb.secondary_source
         if sec_path and Path(sec_path).exists():
             raw_sec = _load_graded_photo_rgb(sec_path, color_grade_fx, max_dim=photo_max_dim)
@@ -4795,7 +4831,12 @@ def _render_photo_frame_from_context(
     card_cy_ratio = ctx["card_cy_ratio"]
     eased = _ease_in_out_quintic(t_norm)
 
-    if mode == "diptych_frame":
+    from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, render_physical_3d_scene_cpu
+
+    if mode in ALL_PHYSICAL_3D_MODES:
+        frame = render_physical_3d_scene_cpu(ctx["physical_3d"], width, height, t_norm, eased)
+
+    elif mode == "diptych_frame":
         fg_card_1 = ctx["fg_card_1"]
         fg_card_2 = ctx["fg_card_2"]
         bg_zoom = 1.10 - 0.04 * eased
@@ -6613,12 +6654,17 @@ def render_photo_effects_showcase_sheet(
         ("gallery_frame", "champagne_bokeh", "35. Classic Gallery Frame + Soft Bokeh", "auto"),
         ("full_bleed", "halation_bloom_35mm", "36. Full-Bleed Ken Burns + Halation", "auto"),
         ("links_white_matte", "none", "37. Soft Limestone Exhibition Matte", "gallery_white"),
-        ("passepartout_shadowbox", "none", "38. Shadow-Box (Gallery White)", "gallery_white"),
+        ("darkroom_tray_ripples", "none", "38. Glazed Darkroom Tray + Liquid Ripples", "obsidian_slate"),
         ("kinfolk_linen_folio", "velvet_vignette_rembrandt", "39. Kinfolk Folio (Obsidian Slate)", "obsidian_slate"),
         ("swiss_monograph_grid", "none", "40. Swiss Monograph (Obsidian Slate)", "obsidian_slate"),
+        ("museum_easel_studio", "none", "41. 3D Oak Easel Frame + Window Foliage", "warm_linen"),
+        ("analog_projector_slide", "none", "42. 35mm Leica Slide Projection on Plaster", "obsidian_slate"),
+        ("linen_portfolio_box", "none", "43. Open Belgian Linen Archival Portfolio Box", "warm_linen"),
+        ("film_contact_loupe_3d", "none", "44. 3D 5000K Lightbox + Gliding Brass Loupe", "obsidian_slate"),
+        ("sunlit_glass_vitrine", "none", "45. 3D Beveled Architectural Glass Vitrine", "warm_linen"),
     ]
 
-    cols, rows = 5, 8
+    cols, rows = 5, 9
     pad = 18
     header_h = 68
     label_h = 36
@@ -6632,7 +6678,7 @@ def render_photo_effects_showcase_sheet(
 
     draw.text(
         (pad, 20),
-        "PREMIUM PHOTO EFFECTS SHOWCASE — 37 EXHIBITION & CINEMA MODES + 11 OPTICAL FINISHERS",
+        "PREMIUM PHOTO EFFECTS SHOWCASE — 43 EXHIBITION & 3D PHYSICAL MODES + 11 FINISHERS",
         font=f_hdr,
         fill=(242, 238, 230),
     )

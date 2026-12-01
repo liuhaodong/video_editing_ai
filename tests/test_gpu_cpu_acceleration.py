@@ -799,6 +799,15 @@ def test_15_new_photo_modes_and_finishers_cuda_fp16_parity(tmp_path: Path) -> No
         ("film_strip_sprocket_glide", "none", "obsidian_slate", "Kodak Vision3 500T"),
         ("museum_acrylic_float", "none", "gallery_white", "Diasec Acrylic Float"),
         ("kinetic_triptych_reveal", "none", "auto", "Kinetic Editorial Columns"),
+        # Verify the 4 upgraded + 6 brand-new photorealistic 3D physical modes
+        ("passepartout_shadowbox", "none", "warm_linen", "Mitered Oak Shadowbox"),
+        ("polaroid_scrapbook", "none", "warm_linen", "SX-70 Instant Print"),
+        ("museum_easel_studio", "none", "warm_linen", "Sunlit Oak Studio Frame"),
+        ("analog_projector_slide", "none", "obsidian_slate", "35mm Leica Slide Projection"),
+        ("linen_portfolio_box", "none", "warm_linen", "Belgian Linen Clamshell Box"),
+        ("film_contact_loupe_3d", "none", "obsidian_slate", "5000K Lightbox & Brass Loupe"),
+        ("sunlit_glass_vitrine", "none", "warm_linen", "Beveled Glass Display Vitrine"),
+        ("darkroom_tray_ripples", "none", "obsidian_slate", "Glazed Darkroom Tray Ripples"),
         # Verify the 3 upgraded finishers on existing modes
         ("parallax_gallery", "golden_light_leak", "auto", "Screen-Blend Light Leak"),
         ("gallery_frame", "champagne_bokeh", "auto", "Soft Elliptical Bokeh"),

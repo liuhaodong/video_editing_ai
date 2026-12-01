@@ -49,6 +49,12 @@ PhotoModeType = Literal[
     "film_strip_sprocket_glide",
     "museum_acrylic_float",
     "kinetic_triptych_reveal",
+    "museum_easel_studio",
+    "analog_projector_slide",
+    "linen_portfolio_box",
+    "film_contact_loupe_3d",
+    "sunlit_glass_vitrine",
+    "darkroom_tray_ripples",
 ]
 
 PhotoOverlayFxType = Literal[
@@ -116,6 +122,12 @@ VALID_PHOTO_MODES: tuple[str, ...] = (
     "film_strip_sprocket_glide",
     "museum_acrylic_float",
     "kinetic_triptych_reveal",
+    "museum_easel_studio",
+    "analog_projector_slide",
+    "linen_portfolio_box",
+    "film_contact_loupe_3d",
+    "sunlit_glass_vitrine",
+    "darkroom_tray_ripples",
 )
 
 # Depth-warp photo modes disabled due to unnatural neural-depth cutout/bokeh artifacts
@@ -520,6 +532,12 @@ class CreativeBrief(BaseModel):
         default_factory=lambda: [
             "swiss_monograph_grid",
             "editorial_bookspread",
+            "museum_easel_studio",
+            "analog_projector_slide",
+            "linen_portfolio_box",
+            "film_contact_loupe_3d",
+            "sunlit_glass_vitrine",
+            "darkroom_tray_ripples",
             "gallery_wall_triptych",
             "archival_lightbox_strip",
             "optical_tilt_shift",
@@ -1211,8 +1229,14 @@ class KenBurnsConfig(BaseModel):
             "'viewfinder_shutter_snap' (live optical viewfinder lock -> 85ms dark shutter blink -> gallery matte print), "
             "'accordion_leporello_fold' (3-panel 3D Japanese/Swiss concertina accordion photo book unfolding), "
             "'film_strip_sprocket_glide' (vertical 35mm cinema film strip with rounded sprockets rolling through gate), "
-            "'museum_acrylic_float' (frameless Diasec acrylic float mount with brass standoffs & swinging shadow), or "
-            "'kinetic_triptych_reveal' (staggered 3-beat counter-directional vertical editorial column reveal)."
+            "'museum_acrylic_float' (3D beveled Diasec acrylic float mount with brass standoffs over Venetian plaster), "
+            "'kinetic_triptych_reveal' (staggered 3-beat counter-directional vertical editorial column reveal), "
+            "'museum_easel_studio' (3D mitered oak & brass gallery frame leaning 10° on sunlit oak console with drifting window foliage shadows), "
+            "'analog_projector_slide' (35mm Leica slide optically projected onto warm textured plaster wall with focus lock & sunlit dust motes), "
+            "'linen_portfolio_box' (open Belgian linen museum clamshell archival box on walnut desk with stacked rag prints & silk ribbon), "
+            "'film_contact_loupe_3d' (3D angled 5000K backlit darkroom lightbox with 120 film strip & gliding convex brass optical loupe), "
+            "'sunlit_glass_vitrine' (recessed matted print under crystal-clear beveled architectural glass display top with live 3D parallax skylight reflection), or "
+            "'darkroom_tray_ripples' (fiber-base archival print submerged in glazed ceramic darkroom tray with refractive liquid ripples)."
         ),
     )
     overlay_fx: PhotoOverlayFxType = Field(

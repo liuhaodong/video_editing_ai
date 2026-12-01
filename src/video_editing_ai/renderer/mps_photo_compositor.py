@@ -359,23 +359,30 @@ class MPSPhotoCompositor:
         return _pil_to_tensor(img, device=self.device, dtype=self.work_dtype, mode=mode)
 
     def _upload_ctx_textures(self) -> None:
+        from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, upload_physical_3d_textures_gpu
+
         ctx = self.ctx
         t = self._textures
         mode = self.mode
 
-        if "bg_plane" in ctx and ctx["bg_plane"] is not None:
-            if mode in (
-                "diptych_frame",
-                "triptych_cinematic",
-                "polaroid_scrapbook",
-                "parallax_gallery",
-                "glassmorphic_pedestal",
-                "medium_format_slide",
-                "floating_tilt_plate",
-            ):
-                t["bg_plane"] = self._up(ctx["bg_plane"], "RGB")
+        if mode in ALL_PHYSICAL_3D_MODES:
+            t.update(upload_physical_3d_textures_gpu(ctx["physical_3d"], self.width, self.height, self.device, _pil_to_tensor))
+        else:
+            if "bg_plane" in ctx and ctx["bg_plane"] is not None:
+                if mode in (
+                    "diptych_frame",
+                    "triptych_cinematic",
+                    "polaroid_scrapbook",
+                    "parallax_gallery",
+                    "glassmorphic_pedestal",
+                    "medium_format_slide",
+                    "floating_tilt_plate",
+                ):
+                    t["bg_plane"] = self._up(ctx["bg_plane"], "RGB")
 
-        if mode == "diptych_frame":
+        if mode in ALL_PHYSICAL_3D_MODES:
+            pass
+        elif mode == "diptych_frame":
             t["fg_card_1"] = self._up(ctx["fg_card_1"], "RGBA")
             t["fg_card_2"] = self._up(ctx["fg_card_2"], "RGBA")
         elif mode == "triptych_cinematic":
@@ -828,6 +835,13 @@ class MPSPhotoCompositor:
         s_zoom, e_zoom = float(ctx["s_zoom"]), float(ctx["e_zoom"])
         sx, sy, ex, ey = float(ctx["sx"]), float(ctx["sy"]), float(ctx["ex"]), float(ctx["ey"])
         card_cy_ratio = float(ctx["card_cy_ratio"])
+
+        from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, render_physical_3d_scene_gpu
+
+        if mode in ALL_PHYSICAL_3D_MODES:
+            return render_physical_3d_scene_gpu(
+                ctx["physical_3d"], tex, w, h, t_norms, eased_list, self.device, self.work_dtype
+            )
 
         if mode == "diptych_frame":
             zooms = [1.10 - 0.04 * e for e in eased_list]

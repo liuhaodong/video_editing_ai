@@ -1509,8 +1509,24 @@ def render_timeline(
                     "stab_v": "crop_v2" if has_stab else "",
                     **({"dec_v": "sw_clean_v1"} if item.type == "video" else {}),
                     **(
-                        {"book_v": "3d_linen_v2"}
-                        if (item.ken_burns and item.ken_burns.mode == "editorial_bookspread")
+                        {"p3d_v": "phys3d_v1"}
+                        if (
+                            item.ken_burns
+                            and item.ken_burns.mode
+                            in (
+                                "editorial_bookspread",
+                                "passepartout_shadowbox",
+                                "vintage_postcard_deck",
+                                "museum_acrylic_float",
+                                "polaroid_scrapbook",
+                                "museum_easel_studio",
+                                "analog_projector_slide",
+                                "linen_portfolio_box",
+                                "film_contact_loupe_3d",
+                                "sunlit_glass_vitrine",
+                                "darkroom_tray_ripples",
+                            )
+                        )
                         else {}
                     ),
                     "item": item.model_dump(mode="json"),
