@@ -220,6 +220,7 @@ def _build_ken_burns_for_subclip(
         end_center=end_center,
         secondary_source=sc.secondary_source_path,
         tertiary_source=sc.tertiary_source_path,
+        companion_sources=list(sc.companion_source_paths or []),
         caption_title=sc.annotation_title,
         caption_subtitle=sc.annotation_subtitle,
         camera_badge=sc.camera_badge,
@@ -1237,6 +1238,12 @@ def _apply_timeline_intelligence_to_obj(timeline: EditTimeline, overrides: dict[
                 item.ken_burns.secondary_source = str(u["secondary_source"]) if u["secondary_source"] else None
             if "tertiary_source" in u:
                 item.ken_burns.tertiary_source = str(u["tertiary_source"]) if u["tertiary_source"] else None
+            if "companion_sources" in u:
+                item.ken_burns.companion_sources = (
+                    [str(p) for p in u["companion_sources"] if p]
+                    if isinstance(u["companion_sources"], list)
+                    else []
+                )
         updated += 1
 
     if updated > 0:

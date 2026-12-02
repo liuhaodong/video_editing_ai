@@ -282,85 +282,107 @@ def generate_intake_questions(
             id="photo_effects_suite",
             question="3. Premium Photo Presentation Effects Suite (Multi-Select — Pick all styles to choreograph across chapters)",
             options=[
+                "anamorphic_lens_breathe (Recommended) — 2.39:1 Widescreen Panavision 2x Elliptical Bokeh Focus Pull + Sapphire-Amber Flare Streak",
+                "cinema_shutter_whip (Recommended) — 24fps Film Camera Horizontal 180-Degree Shutter Whip-Pan Deceleration into Tack-Sharp Clarity",
+                "golden_projector_burn (Recommended) — 35mm Kodak Film-Splice Warm Amber Edge Light-Burn Bloom + Subtle Highlight Halation",
+                "widescreen_diptych_story (Recommended) — 2.39:1 CinemaScope Asymmetric 60/40 Split-Screen Pairing Hero + Harmonious Detail/Companion",
+                "noir_chiaroscuro_sweep (Recommended) — Sculptural Diagonal Skylight Shaft Sweeping onto Subject with Velvety Film Tonal Roll-Off",
+                "cinema_iris_vignette_pull (Recommended) — 35mm Optical Aperture Iris Opening Smoothly Around Focal Subject with Counter-Pull",
+                "quad_cinema_contact_reel (Recommended) — Sleek 2x2 Widescreen Dark Cinema Storyboard Seamlessly Expanding Hero Panel to Full-Bleed",
+                "telephoto_rack_dolly (Recommended) — 1.85:1 135mm Telephoto Prime Dolly-In with Creamy Radial Outer Lens Bokeh",
+                "cinema_gate_reveal (Recommended) — 35mm Panavision 2.39:1 Velvet Gate Curtain + Native Lower-Letterbox Typography",
+                "kinetic_triptych_reveal (Recommended) — Energetic 3-Beat Counter-Directional Vertical Editorial Column Reveal",
+                "film_strip_sprocket_glide (Recommended) — Vertical 35mm Kodak Vision3 Cinema Film Strip Gliding Through a Projector Gate",
+                "optical_tilt_shift (Recommended) — Zero-Artifact 4x5 Large-Format Scheimpflug Optical Plane-of-Focus Sweep",
+                "split_diopter_focus (Recommended) — A24 Split-Diopter 54/46 Wide Context + 2.2x Optical Macro Detail",
+                "snapshot_freeze_hud (Recommended) — White Camera Flash Pop into Blurred B&W Backdrop + Tilted Color Snapshot with Live Viewfinder HUD",
                 "swiss_monograph_grid (Recommended) — Taschen / Mack Books 64/36 Swiss Architectural Spread + Live Synchronized Macro Detail Inset",
                 "editorial_bookspread (Recommended) — Photorealistic 3D Linen-Bound Hardcover Coffee-Table Album on Oiled Walnut Desk",
-                "museum_easel_studio (Recommended) — 3D Mitered Oak & Brass Gallery Frame Leaning on Sunlit Studio Console with Drifting Foliage Shadows",
                 "analog_projector_slide (Recommended) — 35mm Leica Slide Optically Projected onto Warm Textured Plaster Wall with Focus Lock & Dust Motes",
-                "linen_portfolio_box (Recommended) — Open Belgian Linen Archival Clamshell Box on Walnut Desk with Stacked Deckle-Edge Rag Prints & Silk Ribbon",
                 "film_contact_loupe_3d (Recommended) — 3D Angled 5000K Backlit Darkroom Lightbox with 120 Film Strip & Gliding Convex Brass Optical Loupe",
-                "sunlit_glass_vitrine (Recommended) — Recessed Matted Print Beneath Crystal-Clear Beveled Architectural Glass Top with Live 3D Sky Parallax",
-                "darkroom_tray_ripples (Recommended) — Fiber-Base Archival Print Submerged in Glazed Ceramic Darkroom Tray with Refractive Liquid Ripples",
+                "coverflow_stage_3d (Recommended) — Iconic 3D Cover Flow Gallery on Dark Reflective Obsidian Stage with Flanking Angled Wings",
+                "carousel_ring_3d (Recommended) — 3D Circular Orbital Gallery Ring with Smooth Rear Depth Dimming & Optical DOF",
+                "helix_spiral_3d (Recommended) — 3D Helical Spiral Photo Tower with Vertical Camera Climb & Creamy Bokeh Depth",
+                "depth_cloud_flythrough_3d (Recommended) — 3D Z-Depth Floating Rounded Card Cloud with Smooth Optical Rack-Focus Flythrough",
+                "photo_wall_swoop_3d (Recommended) — 4x3 White-Bordered Gallery Photo Wall on Oiled Walnut Planks with 3D Camera Swoop",
+                "hexagon_mosaic_gallery (Recommended) — Matte Warm Cotton-Paper Hexagonal Honeycomb Mosaic with Sequential Photo Reveal",
+                "concentric_iris_mask (Recommended) — Expanding Concentric Circular Iris Rings with Crisp Hairline Dividers & Differential Scale",
+                "diagonal_slice_parallax (Recommended) — 42-Degree Diagonal Multi-Panel Editorial Slice Parallax Sliding Cleanly into Alignment",
                 "gallery_wall_triptych (Recommended) — Tate Modern Museum Hanging-Wall Trio with 3 Directional Overhead Track-Light Cones",
                 "archival_lightbox_strip (Recommended) — Backlit 120 Medium-Format Positive Film Strip on 5000K Obsidian Darkroom Light Table",
-                "optical_tilt_shift (Recommended) — Zero-Artifact 4x5 Large-Format Scheimpflug Optical Plane-of-Focus Sweep",
                 "darkroom_developer_reveal (Recommended) — Silver-Gelatin Darkroom Emergence Transitioning into Radial Living Color Bloom",
-                "cinema_gate_reveal (Recommended) — 35mm Panavision 2.39:1 Velvet Gate Curtain + Native Lower-Letterbox Typography",
                 "prism_glass_refraction (Recommended) — Handheld Crystal Prism Subtle Outer-Edge Optical Refraction Bevel (Center 80% Sharp)",
                 "venetian_sunbeam_pan (Recommended) — Golden-Hour Diagonal Slatted Architectural Sunbeams + Floating Sunlit Dust Motes",
                 "vintage_postcard_deck (Recommended) — Tactile European Linen Travel Postcards Gliding Apart with Margin Postmark",
-                "viewfinder_shutter_snap (Recommended) — Live Optical Camera Viewfinder Lock -> 85ms Shutter Blink -> Museum Matted Print",
                 "accordion_leporello_fold (Recommended) — 3-Panel 3D Japanese/Swiss Concertina Leporello Folding Photo Book Unfold",
-                "film_strip_sprocket_glide (Recommended) — Vertical 35mm Kodak Vision3 Cinema Film Strip Gliding Through a Projector Gate",
                 "museum_acrylic_float (Recommended) — Frameless Diasec Gallery Acrylic Float Mount with Brass Standoffs & Moving Cast Shadow",
-                "kinetic_triptych_reveal (Recommended) — Energetic 3-Beat Counter-Directional Vertical Editorial Column Reveal",
                 "passepartout_shadowbox (Recommended) — Museum Cotton-Rag Shadow-Box with 45-Degree Mat Bevel & Recessed Inner Motion",
                 "kinfolk_linen_folio (Recommended) — Kinfolk / Mack Books Asymmetric 58/42 Linen Monograph Spread & Serif Folio",
                 "panoramic_frieze_scroll (Recommended) — Continuous Horizontal Gallery Frieze Glide Across Matted Exhibition Prints",
                 "atelier_layered_duo (Recommended) — Asymmetric Orthogonal Layered Prints with Soft Ambient-Occlusion Parallax",
-                "leica_frame_finder (Recommended) — Rangefinder Brightline Corner Framelines Gently Locking onto the Subject",
+                "leica_frame_finder (Recommended) — Illuminated Rangefinder Brightline Corner Framelines & M11 Exposure Readout",
                 "parallax_gallery (Recommended) — Calmed 2.5D Museum Float Double Archival Matte Frame",
-                "floating_tilt_plate (Recommended) — True 3D Perspective Homography Orbit Plate with Detached Floor Shadow",
-                "glassmorphic_pedestal (Recommended) — Apple VisionOS / Museum Frosted Acrylic Vitrine Card with Live Backdrop Blur",
-                "archival_color_bloom (Recommended) — Silver-Gelatin Selenium B&W -> Optical Focal Color Bloom",
-                "split_diopter_focus (Recommended) — A24 Split-Diopter 54/46 Wide Context + 2.2x Optical Macro Detail",
+                "floating_tilt_plate (Recommended) — True 3D Perspective Homography Double-Matted Museum Plate with Soft Shadow",
+                "glassmorphic_pedestal (Recommended) — Frosted Crystal Museum Acrylic Vitrine Card with Live Backdrop Blur",
                 "contact_sheet_zoom (Recommended) — Magnum 3x2 Darkroom Contact Sheet Proof -> Eased Push-In onto Hero Frame",
                 "medium_format_slide (Recommended) — Hasselblad 120 Transparency Slide Mount with V-Notches & Archival Rebate Stamp",
                 "criterion_atelier_split (Recommended) — Criterion / Kinfolk 3-Viewport Asymmetric Bento Exhibition Grid",
                 "triptych_cinematic (Recommended) — 3-Panel Staggered Storyboard Triptych (Culinary Courses & Architectural Sequences)",
                 "polaroid_scrapbook (Recommended) — Tilted Vintage Instant-Film Polaroid Stack (Candid Selfies, Café & Keepsakes)",
                 "curator_loupe (Recommended) — 1.65x Optical Magnifying Glass Spotlight (Architectural Carvings, Menus & Artworks)",
-                "editorial_magazine (Recommended) — Asymmetric 62/38 Luxury Architectural Monograph Spread (Chapter Openers)",
-                "cinema_anamorphic (Recommended) — 2.39:1 CinemaScope Widescreen Letterbox with 35mm Highlight Halation",
                 "diptych_frame (Recommended) — Side-by-Side Vertical Portrait Diptych Split-Screen",
-                "gallery_frame — Classic Static Floating Gallery Frame",
                 "full_bleed — Full-Screen 16:9 Crop with Classic Ken Burns Pan/Zoom",
             ],
             default_answer=(
-                "swiss_monograph_grid,editorial_bookspread,museum_easel_studio,analog_projector_slide,"
-                "linen_portfolio_box,film_contact_loupe_3d,sunlit_glass_vitrine,darkroom_tray_ripples,"
-                "gallery_wall_triptych,archival_lightbox_strip,"
-                "optical_tilt_shift,darkroom_developer_reveal,cinema_gate_reveal,prism_glass_refraction,"
-                "venetian_sunbeam_pan,vintage_postcard_deck,viewfinder_shutter_snap,accordion_leporello_fold,"
-                "film_strip_sprocket_glide,museum_acrylic_float,kinetic_triptych_reveal,"
-                "passepartout_shadowbox,kinfolk_linen_folio,panoramic_frieze_scroll,"
-                "atelier_layered_duo,leica_frame_finder,parallax_gallery,floating_tilt_plate,"
-                "glassmorphic_pedestal,archival_color_bloom,split_diopter_focus,contact_sheet_zoom,"
-                "medium_format_slide,criterion_atelier_split,triptych_cinematic,polaroid_scrapbook,"
-                "curator_loupe,editorial_magazine,cinema_anamorphic,diptych_frame"
+                "anamorphic_lens_breathe,cinema_shutter_whip,golden_projector_burn,widescreen_diptych_story,"
+                "noir_chiaroscuro_sweep,cinema_iris_vignette_pull,quad_cinema_contact_reel,telephoto_rack_dolly,"
+                "cinema_gate_reveal,kinetic_triptych_reveal,film_strip_sprocket_glide,optical_tilt_shift,"
+                "split_diopter_focus,snapshot_freeze_hud,swiss_monograph_grid,editorial_bookspread,"
+                "analog_projector_slide,film_contact_loupe_3d,coverflow_stage_3d,carousel_ring_3d,"
+                "helix_spiral_3d,depth_cloud_flythrough_3d,photo_wall_swoop_3d,hexagon_mosaic_gallery,"
+                "concentric_iris_mask,diagonal_slice_parallax,gallery_wall_triptych,archival_lightbox_strip,"
+                "darkroom_developer_reveal,prism_glass_refraction,venetian_sunbeam_pan,vintage_postcard_deck,"
+                "accordion_leporello_fold,museum_acrylic_float,passepartout_shadowbox,kinfolk_linen_folio,"
+                "panoramic_frieze_scroll,atelier_layered_duo,leica_frame_finder,parallax_gallery,"
+                "floating_tilt_plate,glassmorphic_pedestal,contact_sheet_zoom,medium_format_slide,"
+                "criterion_atelier_split,triptych_cinematic,polaroid_scrapbook,curator_loupe,diptych_frame"
             ),
             is_multi_select=True,
             recommended_options=[
+                "anamorphic_lens_breathe",
+                "cinema_shutter_whip",
+                "golden_projector_burn",
+                "widescreen_diptych_story",
+                "noir_chiaroscuro_sweep",
+                "cinema_iris_vignette_pull",
+                "quad_cinema_contact_reel",
+                "telephoto_rack_dolly",
+                "cinema_gate_reveal",
+                "kinetic_triptych_reveal",
+                "film_strip_sprocket_glide",
+                "optical_tilt_shift",
+                "split_diopter_focus",
+                "snapshot_freeze_hud",
                 "swiss_monograph_grid",
                 "editorial_bookspread",
-                "museum_easel_studio",
                 "analog_projector_slide",
-                "linen_portfolio_box",
                 "film_contact_loupe_3d",
-                "sunlit_glass_vitrine",
-                "darkroom_tray_ripples",
+                "coverflow_stage_3d",
+                "carousel_ring_3d",
+                "helix_spiral_3d",
+                "depth_cloud_flythrough_3d",
+                "photo_wall_swoop_3d",
+                "hexagon_mosaic_gallery",
+                "concentric_iris_mask",
+                "diagonal_slice_parallax",
                 "gallery_wall_triptych",
                 "archival_lightbox_strip",
-                "optical_tilt_shift",
                 "darkroom_developer_reveal",
-                "cinema_gate_reveal",
                 "prism_glass_refraction",
                 "venetian_sunbeam_pan",
                 "vintage_postcard_deck",
-                "viewfinder_shutter_snap",
                 "accordion_leporello_fold",
-                "film_strip_sprocket_glide",
                 "museum_acrylic_float",
-                "kinetic_triptych_reveal",
                 "passepartout_shadowbox",
                 "kinfolk_linen_folio",
                 "panoramic_frieze_scroll",
@@ -369,16 +391,12 @@ def generate_intake_questions(
                 "parallax_gallery",
                 "floating_tilt_plate",
                 "glassmorphic_pedestal",
-                "archival_color_bloom",
-                "split_diopter_focus",
                 "contact_sheet_zoom",
                 "medium_format_slide",
                 "criterion_atelier_split",
                 "triptych_cinematic",
                 "polaroid_scrapbook",
                 "curator_loupe",
-                "editorial_magazine",
-                "cinema_anamorphic",
                 "diptych_frame",
             ],
             recommendation_rationale=(
@@ -554,27 +572,40 @@ def _resolve_photo_suite_answers(
         q_by_id["photo_effects_suite"].recommended_options
         if "photo_effects_suite" in q_by_id
         else [
+            "anamorphic_lens_breathe",
+            "cinema_shutter_whip",
+            "golden_projector_burn",
+            "widescreen_diptych_story",
+            "noir_chiaroscuro_sweep",
+            "cinema_iris_vignette_pull",
+            "quad_cinema_contact_reel",
+            "telephoto_rack_dolly",
+            "cinema_gate_reveal",
+            "kinetic_triptych_reveal",
+            "film_strip_sprocket_glide",
+            "optical_tilt_shift",
+            "split_diopter_focus",
+            "snapshot_freeze_hud",
             "swiss_monograph_grid",
             "editorial_bookspread",
-            "museum_easel_studio",
             "analog_projector_slide",
-            "linen_portfolio_box",
             "film_contact_loupe_3d",
-            "sunlit_glass_vitrine",
-            "darkroom_tray_ripples",
+            "coverflow_stage_3d",
+            "carousel_ring_3d",
+            "helix_spiral_3d",
+            "depth_cloud_flythrough_3d",
+            "photo_wall_swoop_3d",
+            "hexagon_mosaic_gallery",
+            "concentric_iris_mask",
+            "diagonal_slice_parallax",
             "gallery_wall_triptych",
             "archival_lightbox_strip",
-            "optical_tilt_shift",
             "darkroom_developer_reveal",
-            "cinema_gate_reveal",
             "prism_glass_refraction",
             "venetian_sunbeam_pan",
             "vintage_postcard_deck",
-            "viewfinder_shutter_snap",
             "accordion_leporello_fold",
-            "film_strip_sprocket_glide",
             "museum_acrylic_float",
-            "kinetic_triptych_reveal",
             "passepartout_shadowbox",
             "kinfolk_linen_folio",
             "panoramic_frieze_scroll",
@@ -583,20 +614,16 @@ def _resolve_photo_suite_answers(
             "parallax_gallery",
             "floating_tilt_plate",
             "glassmorphic_pedestal",
-            "archival_color_bloom",
-            "split_diopter_focus",
             "contact_sheet_zoom",
             "medium_format_slide",
             "criterion_atelier_split",
-            "editorial_magazine",
             "diptych_frame",
             "triptych_cinematic",
             "polaroid_scrapbook",
             "curator_loupe",
-            "cinema_anamorphic",
         ]
     )
-    from ..models.schema import DISABLED_PHOTO_MODE_FALLBACKS
+    from ..models.schema import DISABLED_PHOTO_MODE_FALLBACKS, RETIRED_PHOTO_MODE_UPGRADES
 
     raw_modes = _extract_multi_codes(
         answers.get("photo_effects_suite", ""),
@@ -606,6 +633,7 @@ def _resolve_photo_suite_answers(
     enabled_modes: list[str] = []
     for m_c in raw_modes:
         mapped = DISABLED_PHOTO_MODE_FALLBACKS.get(m_c, m_c)
+        mapped = RETIRED_PHOTO_MODE_UPGRADES.get(mapped, mapped)
         if mapped not in enabled_modes:
             enabled_modes.append(mapped)
     default_finishers = (

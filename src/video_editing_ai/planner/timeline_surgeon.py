@@ -129,6 +129,8 @@ def apply_surgical_edit(
                 target.ken_burns.secondary_source = str(op["secondary_source"]) if op["secondary_source"] else None
             if op.get("tertiary_source") is not None:
                 target.ken_burns.tertiary_source = str(op["tertiary_source"]) if op["tertiary_source"] else None
+            if op.get("companion_sources") is not None and isinstance(op["companion_sources"], list):
+                target.ken_burns.companion_sources = [str(p) for p in op["companion_sources"] if p]
             target.narrative_note = (
                 f"[STILL · {target.ken_burns.caption_title}] {target.ken_burns.caption_subtitle or ''}".strip()
             )

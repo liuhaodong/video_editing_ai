@@ -359,7 +359,9 @@ class MPSPhotoCompositor:
         return _pil_to_tensor(img, device=self.device, dtype=self.work_dtype, mode=mode)
 
     def _upload_ctx_textures(self) -> None:
+        from .cinema_effects import ALL_CINEMA_EFFECT_MODES, upload_cinema_effect_textures_gpu
         from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, upload_physical_3d_textures_gpu
+        from .slideshow_3d_scenes import ALL_SLIDESHOW_3D_MODES, upload_slideshow_3d_textures_gpu
 
         ctx = self.ctx
         t = self._textures
@@ -367,6 +369,26 @@ class MPSPhotoCompositor:
 
         if mode in ALL_PHYSICAL_3D_MODES:
             t.update(upload_physical_3d_textures_gpu(ctx["physical_3d"], self.width, self.height, self.device, _pil_to_tensor))
+        elif mode in ALL_SLIDESHOW_3D_MODES:
+            t.update(
+                upload_slideshow_3d_textures_gpu(
+                    ctx["slideshow_3d"],
+                    self.width,
+                    self.height,
+                    self.device,
+                    lambda img, m="RGB": self._up(img, m),
+                )
+            )
+        elif mode in ALL_CINEMA_EFFECT_MODES:
+            t.update(
+                upload_cinema_effect_textures_gpu(
+                    ctx["cinema_fx"],
+                    self.width,
+                    self.height,
+                    self.device,
+                    lambda img, m="RGB": self._up(img, m),
+                )
+            )
         else:
             if "bg_plane" in ctx and ctx["bg_plane"] is not None:
                 if mode in (
@@ -380,7 +402,7 @@ class MPSPhotoCompositor:
                 ):
                     t["bg_plane"] = self._up(ctx["bg_plane"], "RGB")
 
-        if mode in ALL_PHYSICAL_3D_MODES:
+        if mode in ALL_PHYSICAL_3D_MODES or mode in ALL_SLIDESHOW_3D_MODES or mode in ALL_CINEMA_EFFECT_MODES:
             pass
         elif mode == "diptych_frame":
             t["fg_card_1"] = self._up(ctx["fg_card_1"], "RGBA")
@@ -822,6 +844,8 @@ class MPSPhotoCompositor:
     def _synthesize_base_modes(
         self,
         t_norms: list[float],
+        duration: float = 3.0,
+        fps: int = 30,
     ) -> torch.Tensor:
         """Render the primary visual layer for a batch of frame times `t_norms` -> `(B, 3, H, W)`."""
         ctx = self.ctx
@@ -836,11 +860,23 @@ class MPSPhotoCompositor:
         sx, sy, ex, ey = float(ctx["sx"]), float(ctx["sy"]), float(ctx["ex"]), float(ctx["ey"])
         card_cy_ratio = float(ctx["card_cy_ratio"])
 
+        from .cinema_effects import ALL_CINEMA_EFFECT_MODES, render_cinema_effect_gpu
         from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, render_physical_3d_scene_gpu
+        from .slideshow_3d_scenes import ALL_SLIDESHOW_3D_MODES, render_slideshow_3d_scene_gpu
 
         if mode in ALL_PHYSICAL_3D_MODES:
             return render_physical_3d_scene_gpu(
                 ctx["physical_3d"], tex, w, h, t_norms, eased_list, self.device, self.work_dtype
+            )
+
+        if mode in ALL_SLIDESHOW_3D_MODES:
+            return render_slideshow_3d_scene_gpu(
+                ctx["slideshow_3d"], tex, w, h, t_norms, eased_list, duration, fps, self.device, self.work_dtype
+            )
+
+        if mode in ALL_CINEMA_EFFECT_MODES:
+            return render_cinema_effect_gpu(
+                ctx["cinema_fx"], tex, w, h, t_norms, eased_list, self.device, self.work_dtype, duration, fps
             )
 
         if mode == "diptych_frame":
@@ -2133,7 +2169,7 @@ class MPSPhotoCompositor:
 
         with self._accel_guard():
             with torch.no_grad():
-                canvas = self._synthesize_base_modes(t_norms)
+                canvas = self._synthesize_base_modes(t_norms, duration=duration, fps=fps)
                 canvas = self._apply_overlay_fx_batch(canvas, t_norms=t_norms, frame_indices=frame_indices)
 
                 if self.mode == "cinema_anamorphic":

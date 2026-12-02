@@ -25,7 +25,14 @@ from ..hardware import (
     has_ffmpeg_filter,
     nvenc_encode_guard,
 )
-from ..models.schema import EditTimeline, EffectTrackItem, TitleOverlayItem, VisualTrackItem
+from ..models.schema import (
+    EditTimeline,
+    EffectTrackItem,
+    KenBurnsConfig,
+    TitleOverlayItem,
+    TransitionConfig,
+    VisualTrackItem,
+)
 from .color_grading import CINEMA_FILM_STOCK_SPECS, write_film_stock_cube_lut
 from .ken_burns import (
     build_hdr_color_filters,
@@ -1113,6 +1120,158 @@ def _render_video_segment(
                 pass
 
 
+def _render_video_segment_with_freeze_snapshot(
+    item: VisualTrackItem,
+    output_mp4: Path,
+    width: int,
+    height: int,
+    fps: int,
+    hdr: bool = True,
+    attached_effects: Optional[list[EffectTrackItem]] = None,
+    segment_broll: Optional[list[tuple[Path, float, float]]] = None,
+    segment_titles: Optional[list[tuple[Path, float, float, float, float] | dict[str, Any]]] = None,
+) -> Path:
+    """Splice a Lo6m_vqDujA `snapshot_freeze_hud` freeze-frame beat mid-video."""
+    freeze_at_raw = item.freeze_snapshot_at
+    if freeze_at_raw is None or item.duration < 0.6:
+        return _render_video_segment(
+            item=item,
+            output_mp4=output_mp4,
+            width=width,
+            height=height,
+            fps=fps,
+            hdr=hdr,
+            attached_effects=attached_effects,
+            segment_broll=segment_broll,
+            segment_titles=segment_titles,
+        )
+
+    freeze_local = max(0.20, min(item.duration - 0.20, float(freeze_at_raw)))
+    freeze_dur = max(0.60, float(getattr(item, "freeze_snapshot_duration", 1.8) or 1.8))
+    speed = max(0.25, float(item.speed or 1.0))
+    freeze_src_tc = float(item.source_in) + freeze_local * speed
+
+    work_dir = output_mp4.parent
+    stem = output_mp4.stem
+    freeze_png = work_dir / f".{stem}_freeze.png"
+    pre_mp4 = work_dir / f".{stem}_pre.mp4"
+    mid_mp4 = work_dir / f".{stem}_snap.mp4"
+    post_mp4 = work_dir / f".{stem}_post.mp4"
+    color_fx = next((fx for fx in (attached_effects or []) if fx.effect_type == "color_grade"), None)
+
+    try:
+        ext = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{freeze_src_tc:.4f}",
+                "-i",
+                str(item.source),
+                "-frames:v",
+                "1",
+                str(freeze_png),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if ext.returncode != 0 or not freeze_png.exists() or freeze_png.stat().st_size < 128:
+            return _render_video_segment(
+                item=item,
+                output_mp4=output_mp4,
+                width=width,
+                height=height,
+                fps=fps,
+                hdr=hdr,
+                attached_effects=attached_effects,
+                segment_broll=segment_broll,
+                segment_titles=segment_titles,
+            )
+
+        pre_item = item.model_copy(
+            update={
+                "duration": round(freeze_local, 3),
+                "transition_out": TransitionConfig(type="cut", duration=0.0),
+                "freeze_snapshot_at": None,
+            }
+        )
+        _render_video_segment(
+            item=pre_item,
+            output_mp4=pre_mp4,
+            width=width,
+            height=height,
+            fps=fps,
+            hdr=hdr,
+            attached_effects=attached_effects,
+            segment_broll=None,
+            segment_titles=None,
+        )
+
+        render_photo_clip(
+            photo_path=freeze_png,
+            output_mp4=mid_mp4,
+            duration=freeze_dur,
+            width=width,
+            height=height,
+            fps=fps,
+            hdr=hdr,
+            ken_burns=KenBurnsConfig(mode="snapshot_freeze_hud", overlay_fx="none"),
+            transition_in=TransitionConfig(type="cut", duration=0.0),
+            transition_out=TransitionConfig(type="cut", duration=0.0),
+            attached_effects=[color_fx] if color_fx is not None else None,
+        )
+
+        parts = [pre_mp4, mid_mp4]
+        post_dur = round(item.duration - freeze_local, 3)
+        if post_dur >= 0.20:
+            post_item = item.model_copy(
+                update={
+                    "source_in": round(freeze_src_tc, 4),
+                    "duration": post_dur,
+                    "transition_in": TransitionConfig(type="cut", duration=0.0),
+                    "freeze_snapshot_at": None,
+                }
+            )
+            _render_video_segment(
+                item=post_item,
+                output_mp4=post_mp4,
+                width=width,
+                height=height,
+                fps=fps,
+                hdr=hdr,
+                attached_effects=attached_effects,
+                segment_broll=None,
+                segment_titles=None,
+            )
+            parts.append(post_mp4)
+
+        _concat_segments_safe(
+            segment_files=parts,
+            output_mp4=output_mp4,
+            w_dir=work_dir,
+            fps=fps,
+            hdr=hdr,
+            list_filename=f".{stem}_freeze_concat.txt",
+        )
+        return output_mp4
+    finally:
+        for tmp_p in (
+            freeze_png,
+            pre_mp4,
+            mid_mp4,
+            post_mp4,
+            work_dir / f".{stem}_freeze_concat.txt",
+        ):
+            try:
+                tmp_p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _build_ducking_volume_expr(
     timeline: EditTimeline,
     base_vol: float,
@@ -1529,6 +1688,52 @@ def render_timeline(
                         )
                         else {}
                     ),
+                    **(
+                        {"s3d_v": "slide3d_v2"}
+                        if (
+                            item.ken_burns
+                            and item.ken_burns.mode
+                            in (
+                                "snapshot_freeze_hud",
+                                "coverflow_stage_3d",
+                                "carousel_ring_3d",
+                                "helix_spiral_3d",
+                                "depth_cloud_flythrough_3d",
+                                "photo_wall_swoop_3d",
+                                "hexagon_mosaic_gallery",
+                                "concentric_iris_mask",
+                                "diagonal_slice_parallax",
+                            )
+                        )
+                        else {}
+                    ),
+                    **(
+                        {"opt_v": "elegance_v2"}
+                        if (
+                            item.ken_burns
+                            and item.ken_burns.mode
+                            in ("leica_frame_finder", "glassmorphic_pedestal", "floating_tilt_plate")
+                        )
+                        else {}
+                    ),
+                    **(
+                        {"cin_v": "cinema_v1"}
+                        if (
+                            item.ken_burns
+                            and item.ken_burns.mode
+                            in (
+                                "anamorphic_lens_breathe",
+                                "cinema_shutter_whip",
+                                "golden_projector_burn",
+                                "widescreen_diptych_story",
+                                "noir_chiaroscuro_sweep",
+                                "cinema_iris_vignette_pull",
+                                "quad_cinema_contact_reel",
+                                "telephoto_rack_dolly",
+                            )
+                        )
+                        else {}
+                    ),
                     "item": item.model_dump(mode="json"),
                     "fx": [f.model_dump(mode="json") for f in clip_fxs],
                     "seg_broll": [
@@ -1588,6 +1793,18 @@ def render_timeline(
                     segment_broll=t_broll or None,
                     segment_titles=t_titles or None,
                     attached_effects=t_fxs,
+                )
+            elif t_item.freeze_snapshot_at is not None:
+                _render_video_segment_with_freeze_snapshot(
+                    item=t_item,
+                    output_mp4=t_mp4,
+                    width=width,
+                    height=height,
+                    fps=fps,
+                    hdr=hdr,
+                    attached_effects=t_fxs,
+                    segment_broll=t_broll or None,
+                    segment_titles=t_titles or None,
                 )
             else:
                 _render_video_segment(

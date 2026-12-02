@@ -546,6 +546,14 @@ class PhotoCuratorAgent(BaseEditingAgent):
         # before passing all plates to the multimodal AI curator for full artistic overrides.
         active_selects = [it for it in selected_items if it.subclip_id not in absorbed_partner_ids]
         default_fx_map: dict[str, str] = {
+            "anamorphic_lens_breathe": "none",
+            "cinema_shutter_whip": "none",
+            "golden_projector_burn": "none",
+            "widescreen_diptych_story": "none",
+            "noir_chiaroscuro_sweep": "none",
+            "cinema_iris_vignette_pull": "none",
+            "quad_cinema_contact_reel": "none",
+            "telephoto_rack_dolly": "none",
             "swiss_monograph_grid": "none",
             "editorial_bookspread": "none",
             "museum_easel_studio": "none",
@@ -554,6 +562,15 @@ class PhotoCuratorAgent(BaseEditingAgent):
             "film_contact_loupe_3d": "none",
             "sunlit_glass_vitrine": "none",
             "darkroom_tray_ripples": "none",
+            "snapshot_freeze_hud": "none",
+            "coverflow_stage_3d": "none",
+            "carousel_ring_3d": "none",
+            "helix_spiral_3d": "none",
+            "depth_cloud_flythrough_3d": "none",
+            "photo_wall_swoop_3d": "none",
+            "hexagon_mosaic_gallery": "none",
+            "concentric_iris_mask": "none",
+            "diagonal_slice_parallax": "none",
             "gallery_wall_triptych": "none",
             "archival_lightbox_strip": "nostalgic_film_grain",
             "optical_tilt_shift": "none",
@@ -588,39 +605,63 @@ class PhotoCuratorAgent(BaseEditingAgent):
             "gallery_frame": "museum_spotlight",
             "full_bleed": "golden_light_leak",
         }
-        from ..models.schema import DISABLED_PHOTO_MODE_FALLBACKS, DISABLED_PHOTO_MODES
+        from ..models.schema import (
+            DISABLED_PHOTO_MODE_FALLBACKS,
+            DISABLED_PHOTO_MODES,
+            RETIRED_PHOTO_MODE_UPGRADES,
+            RETIRED_PHOTO_MODES,
+        )
 
         disabled_set = set(DISABLED_PHOTO_MODES)
-        client_modes = [
-            DISABLED_PHOTO_MODE_FALLBACKS.get(m, m)
-            for m in (brief.enabled_photo_modes if brief and brief.enabled_photo_modes else [])
-            if m != "diptych_frame"
-        ]
-        # Preserve order and deduplicate after fallback mapping
-        client_modes = list(dict.fromkeys(m for m in client_modes if m not in disabled_set))
+        retired_set = set(RETIRED_PHOTO_MODES)
+        allow_links_matte = bool(brief and getattr(brief, "title_theme", None) == "links_minimal")
+        raw_enabled = brief.enabled_photo_modes if brief and brief.enabled_photo_modes else []
+        client_modes: list[str] = []
+        for m in raw_enabled:
+            if m == "diptych_frame":
+                continue
+            m_clean = DISABLED_PHOTO_MODE_FALLBACKS.get(m, m)
+            if m_clean in retired_set and not (allow_links_matte and m_clean == "links_white_matte"):
+                m_clean = RETIRED_PHOTO_MODE_UPGRADES.get(m_clean, m_clean)
+            if m_clean not in disabled_set and m_clean not in client_modes:
+                client_modes.append(m_clean)
+
         if not client_modes:
             client_modes = [
+                "anamorphic_lens_breathe",
+                "cinema_shutter_whip",
+                "golden_projector_burn",
+                "widescreen_diptych_story",
+                "noir_chiaroscuro_sweep",
+                "cinema_iris_vignette_pull",
+                "quad_cinema_contact_reel",
+                "telephoto_rack_dolly",
+                "cinema_gate_reveal",
+                "kinetic_triptych_reveal",
+                "film_strip_sprocket_glide",
+                "optical_tilt_shift",
+                "split_diopter_focus",
+                "snapshot_freeze_hud",
                 "swiss_monograph_grid",
                 "editorial_bookspread",
-                "museum_easel_studio",
                 "analog_projector_slide",
-                "linen_portfolio_box",
                 "film_contact_loupe_3d",
-                "sunlit_glass_vitrine",
-                "darkroom_tray_ripples",
+                "coverflow_stage_3d",
+                "carousel_ring_3d",
+                "helix_spiral_3d",
+                "depth_cloud_flythrough_3d",
+                "photo_wall_swoop_3d",
+                "hexagon_mosaic_gallery",
+                "concentric_iris_mask",
+                "diagonal_slice_parallax",
                 "gallery_wall_triptych",
                 "archival_lightbox_strip",
-                "optical_tilt_shift",
                 "darkroom_developer_reveal",
-                "cinema_gate_reveal",
                 "prism_glass_refraction",
                 "venetian_sunbeam_pan",
                 "vintage_postcard_deck",
-                "viewfinder_shutter_snap",
                 "accordion_leporello_fold",
-                "film_strip_sprocket_glide",
                 "museum_acrylic_float",
-                "kinetic_triptych_reveal",
                 "passepartout_shadowbox",
                 "kinfolk_linen_folio",
                 "panoramic_frieze_scroll",
@@ -629,14 +670,10 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 "parallax_gallery",
                 "floating_tilt_plate",
                 "glassmorphic_pedestal",
-                "archival_color_bloom",
-                "editorial_magazine",
                 "curator_loupe",
                 "polaroid_scrapbook",
                 "triptych_cinematic",
-                "cinema_anamorphic",
                 "contact_sheet_zoom",
-                "split_diopter_focus",
                 "medium_format_slide",
                 "criterion_atelier_split",
             ]
@@ -692,16 +729,26 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 continue
 
             # Objective structural/geometric affinity only (zero hardcoded subject keyword traps)
+            is_scenic_wide = (
+                sel_sc.orientation == "landscape"
+                and sel_sc.shot_scale != "closeup"
+                and (sel_it.subject_category in ("landscape_vista", "architecture", "nature_wildlife", "scenic_detail", "establishing", "landscape", "vista") or sel_it.portrait_warmth_score < 8.5)
+            )
             if sel_sc.orientation == "portrait":
                 structural_prefs = [
+                    "cinema_iris_vignette_pull",
+                    "noir_chiaroscuro_sweep",
+                    "telephoto_rack_dolly",
+                    "golden_projector_burn",
+                    "cinema_shutter_whip",
+                    "widescreen_diptych_story",
                     "editorial_bookspread",
-                    "museum_easel_studio",
-                    "linen_portfolio_box",
-                    "sunlit_glass_vitrine",
+                    "snapshot_freeze_hud",
+                    "coverflow_stage_3d",
+                    "photo_wall_swoop_3d",
                     "kinfolk_linen_folio",
                     "museum_acrylic_float",
                     "passepartout_shadowbox",
-                    "viewfinder_shutter_snap",
                     "vintage_postcard_deck",
                     "atelier_layered_duo",
                     "floating_tilt_plate",
@@ -712,11 +759,20 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 ]
             elif len(active_selects) >= 3 and idx_sel % 3 == 0:
                 structural_prefs = [
+                    "widescreen_diptych_story",
+                    "quad_cinema_contact_reel",
+                    "anamorphic_lens_breathe",
+                    "kinetic_triptych_reveal",
+                    "film_strip_sprocket_glide",
+                    "coverflow_stage_3d",
+                    "carousel_ring_3d",
+                    "helix_spiral_3d",
+                    "depth_cloud_flythrough_3d",
+                    "photo_wall_swoop_3d",
+                    *(["hexagon_mosaic_gallery"] if is_scenic_wide else []),
                     "gallery_wall_triptych",
                     "archival_lightbox_strip",
                     "accordion_leporello_fold",
-                    "film_strip_sprocket_glide",
-                    "kinetic_triptych_reveal",
                     "panoramic_frieze_scroll",
                     "atelier_layered_duo",
                     "criterion_atelier_split",
@@ -727,15 +783,27 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 ]
             else:
                 structural_prefs = [
-                    "swiss_monograph_grid",
-                    "analog_projector_slide",
-                    "museum_easel_studio",
-                    "linen_portfolio_box",
-                    "film_contact_loupe_3d",
-                    "sunlit_glass_vitrine",
-                    "darkroom_tray_ripples",
+                    "anamorphic_lens_breathe",
+                    "cinema_shutter_whip",
+                    "golden_projector_burn",
+                    "noir_chiaroscuro_sweep",
+                    "cinema_iris_vignette_pull",
+                    "telephoto_rack_dolly",
                     "cinema_gate_reveal",
                     "optical_tilt_shift",
+                    "split_diopter_focus",
+                    "widescreen_diptych_story",
+                    "quad_cinema_contact_reel",
+                    "swiss_monograph_grid",
+                    "analog_projector_slide",
+                    "film_contact_loupe_3d",
+                    "snapshot_freeze_hud",
+                    "concentric_iris_mask",
+                    "diagonal_slice_parallax",
+                    "coverflow_stage_3d",
+                    "carousel_ring_3d",
+                    "depth_cloud_flythrough_3d",
+                    "photo_wall_swoop_3d",
                     "darkroom_developer_reveal",
                     "prism_glass_refraction",
                     "venetian_sunbeam_pan",
@@ -745,12 +813,8 @@ class PhotoCuratorAgent(BaseEditingAgent):
                     "atelier_layered_duo",
                     "panoramic_frieze_scroll",
                     "museum_acrylic_float",
-                    "split_diopter_focus",
                     "glassmorphic_pedestal",
-                    "archival_color_bloom",
-                    "editorial_magazine",
                     "curator_loupe",
-                    "cinema_anamorphic",
                     "parallax_gallery",
                 ]
 
@@ -773,7 +837,17 @@ class PhotoCuratorAgent(BaseEditingAgent):
             sel_it.overlay_fx = chosen_fx  # type: ignore[assignment]
             prev_assigned_mode = chosen_mode
 
+        multi_card_gallery_modes = {
+            "quad_cinema_contact_reel",
+            "coverflow_stage_3d",
+            "carousel_ring_3d",
+            "helix_spiral_3d",
+            "depth_cloud_flythrough_3d",
+            "photo_wall_swoop_3d",
+            "hexagon_mosaic_gallery",
+        }
         multi_panel_modes = {
+            "widescreen_diptych_story",
             "editorial_bookspread",
             "gallery_wall_triptych",
             "archival_lightbox_strip",
@@ -787,9 +861,10 @@ class PhotoCuratorAgent(BaseEditingAgent):
             "polaroid_scrapbook",
             "panoramic_frieze_scroll",
             "atelier_layered_duo",
+            *multi_card_gallery_modes,
         }
 
-        def _find_companion_sources(anchor_item: Any, primary_src: str) -> list[str]:
+        def _find_companion_sources(anchor_item: Any, primary_src: str, max_companions: int = 2) -> list[str]:
             """Pick chromatically & thematically harmonious companion photo paths without cloning identical burst frames."""
             anchor_perc = perception_by_id.get(anchor_item.subclip_id)
             anchor_sc = subclip_by_id.get(anchor_item.subclip_id)
@@ -819,7 +894,7 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 if cand_sc.source_path == primary_src or cand_sc.source_path in found:
                     continue
                 found.append(cand_sc.source_path)
-                if len(found) >= 2:
+                if len(found) >= max_companions:
                     break
             return found
 
@@ -873,6 +948,23 @@ class PhotoCuratorAgent(BaseEditingAgent):
                     "film_contact_loupe_3d",
                     "sunlit_glass_vitrine",
                     "darkroom_tray_ripples",
+                    "snapshot_freeze_hud",
+                    "coverflow_stage_3d",
+                    "carousel_ring_3d",
+                    "helix_spiral_3d",
+                    "depth_cloud_flythrough_3d",
+                    "photo_wall_swoop_3d",
+                    "hexagon_mosaic_gallery",
+                    "concentric_iris_mask",
+                    "diagonal_slice_parallax",
+                    "anamorphic_lens_breathe",
+                    "cinema_shutter_whip",
+                    "golden_projector_burn",
+                    "widescreen_diptych_story",
+                    "noir_chiaroscuro_sweep",
+                    "cinema_iris_vignette_pull",
+                    "quad_cinema_contact_reel",
+                    "telephoto_rack_dolly",
                 )
                 else "crossfade"
             )
@@ -892,14 +984,26 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 if item.tertiary_subclip_id and item.tertiary_subclip_id in subclip_by_id:
                     tert_sc = subclip_by_id[item.tertiary_subclip_id]
                     sc.tertiary_source_path = tert_sc.source_path
+                is_multi_card = item.recommended_photo_mode in multi_card_gallery_modes
                 if item.recommended_photo_mode in multi_panel_modes and (
-                    not sc.secondary_source_path or not sc.tertiary_source_path
+                    not sc.secondary_source_path
+                    or not sc.tertiary_source_path
+                    or (is_multi_card and len(sc.companion_source_paths) < 6)
                 ):
-                    companions = _find_companion_sources(item, sc.source_path)
+                    companions = _find_companion_sources(
+                        item, sc.source_path, max_companions=8 if is_multi_card else 2
+                    )
                     if not sc.secondary_source_path and len(companions) >= 1:
                         sc.secondary_source_path = companions[0]
                     if not sc.tertiary_source_path and len(companions) >= 2:
                         sc.tertiary_source_path = companions[1]
+                    if is_multi_card and companions:
+                        extra = [
+                            p
+                            for p in companions
+                            if p not in (sc.source_path, sc.secondary_source_path, sc.tertiary_source_path)
+                        ]
+                        sc.companion_source_paths = extra[:8]
             elif item.subclip_id in absorbed_partner_ids:
                 item.is_selected = True
                 item.rejection_reason = None

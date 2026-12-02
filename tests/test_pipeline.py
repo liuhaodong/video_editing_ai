@@ -785,6 +785,23 @@ def test_premium_photo_effects_modes_and_finishers(tmp_path: Path) -> None:
         ("film_contact_loupe_3d", "none"),
         ("sunlit_glass_vitrine", "none"),
         ("darkroom_tray_ripples", "none"),
+        ("snapshot_freeze_hud", "none"),
+        ("coverflow_stage_3d", "none"),
+        ("carousel_ring_3d", "none"),
+        ("helix_spiral_3d", "none"),
+        ("depth_cloud_flythrough_3d", "none"),
+        ("photo_wall_swoop_3d", "none"),
+        ("hexagon_mosaic_gallery", "none"),
+        ("concentric_iris_mask", "none"),
+        ("diagonal_slice_parallax", "none"),
+        ("anamorphic_lens_breathe", "none"),
+        ("cinema_shutter_whip", "none"),
+        ("golden_projector_burn", "none"),
+        ("widescreen_diptych_story", "none"),
+        ("noir_chiaroscuro_sweep", "none"),
+        ("cinema_iris_vignette_pull", "none"),
+        ("quad_cinema_contact_reel", "none"),
+        ("telephoto_rack_dolly", "none"),
     ]
     assert {m for m, _ in modes_and_finishers} == set(VALID_PHOTO_MODES)
     covered_fx = {fx for _, fx in modes_and_finishers}

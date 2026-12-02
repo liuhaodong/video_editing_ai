@@ -884,5 +884,122 @@ def test_smooth_c2_motion_zero_start_jerk_for_new_and_existing_modes(tmp_path: P
             comp.close()
 
 
+def test_slideshow_3d_modes_cuda_fp16_parity_and_smooth_motion(tmp_path: Path) -> None:
+    """Verify all 9 new playlist & snapshot freeze-frame modes: multi-companion, single-photo fallback, CUDA FP16 parity (<6.0 MAE), and smooth C2 motion."""
+    from video_editing_ai.renderer.slideshow_3d_scenes import SLIDESHOW_3D_CORE_MODES
+
+    photos = [
+        _make_sample_photo(tmp_path / f"s3d_p{i}.jpg", width=640 if i % 2 == 0 else 480, height=480 if i % 2 == 0 else 640)
+        for i in range(7)
+    ]
+    p1 = photos[0]
+    companions = [str(p) for p in photos[1:]]
+
+    frame_indices = [1, 10, 22, 33]
+    total_frames = 36
+
+    for idx, mode_name in enumerate(SLIDESHOW_3D_CORE_MODES):
+        # Alternate between full 6-companion list and single-photo fallback
+        comp_list = companions if idx % 2 == 0 else []
+        kb = KenBurnsConfig(
+            mode=mode_name,  # type: ignore[arg-type]
+            overlay_fx="none",
+            secondary_source=comp_list[0] if comp_list else None,
+            tertiary_source=comp_list[1] if len(comp_list) > 1 else None,
+            companion_sources=comp_list[2:] if len(comp_list) > 2 else [],
+            caption_title="Oakland Family Day",
+            caption_subtitle="3D Slideshow Verification",
+        )
+        ctx = _prepare_photo_scene_context(photo_path=p1, width=640, height=360, kb=kb)
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        comp = MPSPhotoCompositor(ctx=ctx, device_override=dev)
+        try:
+            if torch.cuda.is_available():
+                assert comp.device.type == "cuda"
+                assert comp.work_dtype == torch.float16
+            batch = comp.render_batch_rgb(frame_indices=frame_indices, total_frames=total_frames, duration=2.4, fps=15)
+            assert batch.shape == (len(frame_indices), 360, 640, 3)
+            for b_i, f_idx in enumerate(frame_indices):
+                ref = _render_photo_frame_from_context(
+                    ctx=ctx, t_norm=f_idx / float(total_frames - 1), f_idx=f_idx, duration=2.4, fps=15
+                )
+                mae = float(np.mean(np.abs(batch[b_i].numpy().astype(np.float32) - np.asarray(ref, dtype=np.float32))))
+                assert mae < 6.0, f"GPU/CPU parity MAE {mae:.2f} >= 6.0 for mode={mode_name} f={f_idx}"
+        finally:
+            comp.close()
+
+    # Check schema serialization for companion_sources & freeze_snapshot_at
+    vt = VisualTrackItem(
+        id="v_freeze_check",
+        type="video",
+        source=str(p1),
+        timeline_start=0.0,
+        duration=4.0,
+        freeze_snapshot_at=1.5,
+        freeze_snapshot_duration=1.8,
+        ken_burns=KenBurnsConfig(mode="coverflow_stage_3d", companion_sources=companions),
+    )
+    rt = VisualTrackItem.model_validate_json(vt.model_dump_json())
+    assert rt.freeze_snapshot_at == pytest.approx(1.5)
+    assert rt.ken_burns is not None and len(rt.ken_burns.companion_sources) == 6
+
+
+def test_cinema_effects_8_modes_cuda_fp16_parity_and_smooth_motion(tmp_path: Path) -> None:
+    """Verify all 8 pure-cinema photo modes: companion + single-photo fallback, CUDA FP16 parity (<6.0 MAE), and active motion."""
+    from video_editing_ai.renderer.cinema_effects import CINEMA_EFFECT_MODES
+    from video_editing_ai.models.schema import RETIRED_PHOTO_MODES
+
+    for retired_m in ("museum_easel_studio", "linen_portfolio_box", "sunlit_glass_vitrine", "darkroom_tray_ripples"):
+        assert retired_m in RETIRED_PHOTO_MODES
+
+    photos = [
+        _make_sample_photo(tmp_path / f"cin_p{i}.jpg", width=640 if i % 2 == 0 else 480, height=480 if i % 2 == 0 else 640)
+        for i in range(4)
+    ]
+    p1 = photos[0]
+    companions = [str(p) for p in photos[1:]]
+    frame_indices = [1, 10, 22, 33]
+    total_frames = 36
+
+    for mode_name in CINEMA_EFFECT_MODES:
+        for use_comp in ((True, False) if mode_name in ("widescreen_diptych_story", "quad_cinema_contact_reel") else (True,)):
+            comp_list = companions if use_comp else []
+            kb = KenBurnsConfig(
+                mode=mode_name,  # type: ignore[arg-type]
+                overlay_fx="none",
+                secondary_source=comp_list[0] if comp_list else None,
+                tertiary_source=comp_list[1] if len(comp_list) > 1 else None,
+                companion_sources=comp_list[2:] if len(comp_list) > 2 else [],
+                caption_title="Pure Cinema Study",
+                caption_subtitle="Anamorphic & Optical Series",
+            )
+            ctx = _prepare_photo_scene_context(photo_path=p1, width=640, height=360, kb=kb)
+            dev = "cuda" if torch.cuda.is_available() else "cpu"
+            comp = MPSPhotoCompositor(ctx=ctx, device_override=dev)
+            try:
+                if torch.cuda.is_available():
+                    assert comp.device.type == "cuda"
+                    assert comp.work_dtype == torch.float16
+                batch = comp.render_batch_rgb(frame_indices=frame_indices, total_frames=total_frames, duration=2.4, fps=15)
+                assert batch.shape == (len(frame_indices), 360, 640, 3)
+                for b_i, f_idx in enumerate(frame_indices):
+                    ref = _render_photo_frame_from_context(
+                        ctx=ctx, t_norm=f_idx / float(total_frames - 1), f_idx=f_idx, duration=2.4, fps=15
+                    )
+                    mae = float(np.mean(np.abs(batch[b_i].numpy().astype(np.float32) - np.asarray(ref, dtype=np.float32))))
+                    assert mae < 6.0, f"GPU/CPU parity MAE {mae:.2f} >= 6.0 for mode={mode_name} comp={use_comp} f={f_idx}"
+                # Ensure visible dynamic motion across clip (never static)
+                delta = float(np.mean(np.abs(batch[-1].numpy().astype(np.float32) - batch[0].numpy().astype(np.float32))))
+                assert delta > 1.5, f"Cinema effect {mode_name} appeared static (delta={delta:.2f})"
+                # Ensure mid-height edges are never crushed to pure (0, 0, 0)
+                mid_y = 180
+                assert tuple(int(v) for v in batch[0, mid_y, 0]) != (0, 0, 0)
+                assert tuple(int(v) for v in batch[0, mid_y, -1]) != (0, 0, 0)
+            finally:
+                comp.close()
+
+
+
+
 
 

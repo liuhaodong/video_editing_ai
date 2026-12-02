@@ -1821,8 +1821,8 @@ def _build_glassmorphic_pedestal_assets(
     scale_factor: float,
 ) -> dict[str, Any]:
     """
-    Build Apple VisionOS / Modern Museum acrylic glassmorphic pedestal assets:
-    Returns inner crisp artwork + frosted glass frame mask/tint/rim + diagonal specular sweep strip.
+    Build luminous frosted-crystal museum vitrine pedestal assets:
+    Alabaster translucent backdrop frost + double-chamfer glass bevel + pearl archival inner mount + sheen sweep.
     """
     aspect = raw_primary.width / max(1, raw_primary.height)
     max_w = int(width * (0.58 if aspect < 1.0 else 0.72))
@@ -1830,48 +1830,54 @@ def _build_glassmorphic_pedestal_assets(
     fg = raw_primary.copy()
     fg.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
 
-    inner_pad = max(22, int(round(34 * scale_factor)))
+    inner_pad = max(26, int(round(40 * scale_factor)))
     vitrine_w = fg.width + inner_pad * 2
     vitrine_h = fg.height + inner_pad * 2
-    radius = max(12, int(round(20 * scale_factor)))
+    radius = max(14, int(round(22 * scale_factor)))
 
     mask_l = Image.new("L", (vitrine_w, vitrine_h), 0)
     m_draw = ImageDraw.Draw(mask_l)
     m_draw.rounded_rectangle([0, 0, vitrine_w - 1, vitrine_h - 1], radius=radius, fill=255)
 
-    dark_tint = Image.new("RGB", (vitrine_w, vitrine_h), (20, 24, 34))
+    # Frosted crystal pearl-alabaster tint replaces heavy dark slate so blended backdrop glows cleanly
+    dark_tint = Image.new("RGB", (vitrine_w, vitrine_h), (234, 232, 226))
 
-    # Build foreground overlay (1px specular pearl bevel + inner crisp matte hairline + artwork + subtle shadow)
     fg_rgba = Image.new("RGBA", (vitrine_w, vitrine_h), (0, 0, 0, 0))
     f_draw = ImageDraw.Draw(fg_rgba)
-    # Soft dark recessed shadow behind inner photo inside the glass
+    # Soft recessed inner card shadow floating over the frosted crystal
     f_draw.rectangle(
-        [inner_pad - 2, inner_pad - 1, inner_pad + fg.width + 2, inner_pad + fg.height + 4],
-        fill=(0, 0, 0, 120),
+        [inner_pad - 3, inner_pad - 1, inner_pad + fg.width + 4, inner_pad + fg.height + 6],
+        fill=(18, 22, 30, 95),
     )
-    fg_rgba = fg_rgba.filter(ImageFilter.GaussianBlur(radius=max(4, int(round(7 * scale_factor)))))
+    fg_rgba = fg_rgba.filter(ImageFilter.GaussianBlur(radius=max(5, int(round(9 * scale_factor)))))
     f_draw = ImageDraw.Draw(fg_rgba)
-    # Thin ivory-silver inner mount line
+    # Clean warm ivory-white archival inner bevel line around artwork
+    bevel_px = max(2, int(round(3 * scale_factor)))
     f_draw.rectangle(
-        [inner_pad - 2, inner_pad - 2, inner_pad + fg.width + 1, inner_pad + fg.height + 1],
-        fill=(244, 242, 236, 255),
+        [inner_pad - bevel_px, inner_pad - bevel_px, inner_pad + fg.width + bevel_px - 1, inner_pad + fg.height + bevel_px - 1],
+        fill=(248, 246, 241, 255),
     )
     fg_rgba.paste(fg.convert("RGBA"), (inner_pad, inner_pad))
-    # Outer glass specular pearl rim
+    # Double-chamfer frosted crystal rim: subtle outer depth ring + crisp sunlit inner pearl bevel
     f_draw.rounded_rectangle(
-        [1, 1, vitrine_w - 2, vitrine_h - 2],
+        [0, 0, vitrine_w - 1, vitrine_h - 1],
         radius=radius,
-        outline=(255, 255, 255, 115),
-        width=max(1, int(round(1.8 * scale_factor))),
+        outline=(42, 46, 54, 72),
+        width=max(1, int(round(1.5 * scale_factor))),
+    )
+    f_draw.rounded_rectangle(
+        [2, 2, vitrine_w - 3, vitrine_h - 3],
+        radius=max(4, radius - 2),
+        outline=(255, 255, 255, 195),
+        width=max(1, int(round(2.0 * scale_factor))),
     )
 
-    # Pre-render diagonal specular glass sheen band for per-frame reflection sweep
     sheen_w = max(80, int(round(vitrine_w * 0.28)))
     xx_s = np.linspace(-1.0, 1.0, sheen_w, dtype=np.float32)
-    alpha_1d = (np.exp(-4.0 * (xx_s ** 2)) * 58.0).astype(np.uint8)
+    alpha_1d = (np.exp(-4.0 * (xx_s ** 2)) * 68.0).astype(np.uint8)
     sheen_rgba = np.zeros((vitrine_h, sheen_w, 4), dtype=np.uint8)
-    sheen_rgba[:, :, 0] = 248
-    sheen_rgba[:, :, 1] = 250
+    sheen_rgba[:, :, 0] = 252
+    sheen_rgba[:, :, 1] = 252
     sheen_rgba[:, :, 2] = 255
     sheen_rgba[:, :, 3] = alpha_1d[None, :]
     sheen_img = Image.fromarray(sheen_rgba, mode="RGBA").rotate(16, resample=Image.Resampling.BILINEAR, expand=True)
@@ -1977,23 +1983,32 @@ def _build_floating_tilt_plate_assets(
     border_px: Optional[int],
 ) -> tuple[Image.Image, Image.Image]:
     """
-    Build detached foreground card & detached 3D drop shadow plane for `floating_tilt_plate`
-    so the physical matte print can orbit smoothly in 3D projective perspective.
-    Returns (framed_rgba, detached_shadow_rgba).
+    Build archival double-matted museum giclée card & detached 3D floor shadow plane for `floating_tilt_plate`
+    so the tilted plate carries refined cotton-rag depth in 3D projective perspective.
     """
     aspect = raw_primary.width / max(1, raw_primary.height)
-    max_w = int(width * (0.58 if aspect < 1.0 else 0.72))
-    max_h = int(height * (card_max_h_ratio - 0.04))
+    max_w = int(width * (0.56 if aspect < 1.0 else 0.70))
+    max_h = int(height * (card_max_h_ratio - 0.05))
+    mat_px = max(border_px or 16, int(round(24 * scale_factor)))
     framed = _build_matte_framed_rgba(
-        raw_primary, max_w=max_w, max_h=max_h, scale_factor=scale_factor, border_px=border_px
+        raw_primary, max_w=max_w, max_h=max_h, scale_factor=scale_factor, border_px=mat_px
     )
     fw, fh = framed.size
+    # Add refined hairline champagne-stone outer mat rule & crisp inner bevel accent
+    fd = ImageDraw.Draw(framed)
+    fd.rectangle([0, 0, fw - 1, fh - 1], outline=(206, 200, 190, 240), width=max(1, int(round(1.6 * scale_factor))))
+    inset = max(6, int(round(10 * scale_factor)))
+    fd.rectangle(
+        [inset, inset, fw - inset - 1, fh - inset - 1],
+        outline=(192, 184, 170, 190),
+        width=max(1, int(round(1.2 * scale_factor))),
+    )
     sh_margin = max(24, int(round(38 * scale_factor)))
     shadow = Image.new("RGBA", (fw + sh_margin * 2, fh + sh_margin * 2), (0, 0, 0, 0))
     s_draw = ImageDraw.Draw(shadow)
     s_draw.rectangle(
-        [sh_margin + 4, sh_margin + 8, sh_margin + fw - 4, sh_margin + fh + 4],
-        fill=(0, 0, 0, 155),
+        [sh_margin + 4, sh_margin + 10, sh_margin + fw - 4, sh_margin + fh + 6],
+        fill=(0, 0, 0, 175),
     )
     shadow = shadow.filter(ImageFilter.GaussianBlur(radius=max(14, int(round(22 * scale_factor)))))
     return framed, shadow
@@ -2530,7 +2545,7 @@ def _build_leica_frame_finder_assets(
     has_card: bool,
     scale_factor: float,
 ) -> dict[str, Any]:
-    """Build crisp rangefinder brightline corner framelines with subtle outer surround calming."""
+    """Build illuminated Leica M-series brightline corner framelines with shadowed contrast & amber optical readout."""
     sharp_over = ImageOps.fit(
         raw_primary,
         (max(32, int(round(width * 1.10))), max(32, int(round(height * 1.10)))),
@@ -2541,45 +2556,58 @@ def _build_leica_frame_finder_assets(
     ry0 = int(round(height * 0.09))
     ry1 = int(round(height * (0.83 if has_card else 0.91)))
 
-    surround_mask = Image.new("L", (width, height), 58)
+    surround_mask = Image.new("L", (width, height), 92)
     sm_draw = ImageDraw.Draw(surround_mask)
     sm_draw.rectangle([rx0, ry0, rx1, ry1], fill=0)
     surround_mask = surround_mask.filter(ImageFilter.GaussianBlur(radius=2))
 
-    # Pre-seed transparent RGB to platinum-white so bilinear resampling never bleeds black fringes
-    reticle = Image.new("RGBA", (width, height), (232, 236, 242, 0))
+    # Pre-seed transparent RGB to warm-platinum so bilinear resampling never bleeds black fringes
+    reticle = Image.new("RGBA", (width, height), (246, 243, 234, 0))
     r_draw = ImageDraw.Draw(reticle)
-    lw = max(1, int(round(2.0 * scale_factor)))
-    corner_len = max(16, int(round(36 * scale_factor)))
-    tick_len = max(4, int(round(9 * scale_factor)))
-    col = (232, 236, 242, 215)
-
-    # Top-left brightline corner
-    r_draw.line([(rx0, ry0), (rx0 + corner_len, ry0)], fill=col, width=lw)
-    r_draw.line([(rx0, ry0), (rx0, ry0 + corner_len)], fill=col, width=lw)
-    # Top-right brightline corner
-    r_draw.line([(rx1 - corner_len, ry0), (rx1, ry0)], fill=col, width=lw)
-    r_draw.line([(rx1, ry0), (rx1, ry0 + corner_len)], fill=col, width=lw)
-    # Bottom-left brightline corner
-    r_draw.line([(rx0, ry1), (rx0 + corner_len, ry1)], fill=col, width=lw)
-    r_draw.line([(rx0, ry1 - corner_len), (rx0, ry1)], fill=col, width=lw)
-    # Bottom-right brightline corner
-    r_draw.line([(rx1 - corner_len, ry1), (rx1, ry1)], fill=col, width=lw)
-    r_draw.line([(rx1, ry1 - corner_len), (rx1, ry1)], fill=col, width=lw)
-
-    # Edge midpoint registration ticks
+    lw = max(2, int(round(2.5 * scale_factor)))
+    corner_len = max(22, int(round(46 * scale_factor)))
+    tick_len = max(5, int(round(11 * scale_factor)))
+    sd = max(1, int(round(1.6 * scale_factor)))
+    col_sh = (0, 0, 0, 155)
+    col_hi = (248, 245, 236, 245)
+    tick_hi = (248, 245, 236, 200)
     mx = (rx0 + rx1) // 2
     my = (ry0 + ry1) // 2
-    tick_col = (232, 236, 242, 165)
-    r_draw.line([(mx, ry0), (mx, ry0 + tick_len)], fill=tick_col, width=lw)
-    r_draw.line([(mx, ry1 - tick_len), (mx, ry1)], fill=tick_col, width=lw)
-    r_draw.line([(rx0, my), (rx0 + tick_len, my)], fill=tick_col, width=lw)
-    r_draw.line([(rx1 - tick_len, my), (rx1, my)], fill=tick_col, width=lw)
+    pw_r = max(14, int(round(26 * scale_factor)))
+    ph_r = max(9, int(round(17 * scale_factor)))
 
-    # Subtle optical rangefinder center coincidence patch
-    pw_r = max(12, int(round(22 * scale_factor)))
-    ph_r = max(8, int(round(15 * scale_factor)))
-    r_draw.rectangle([mx - pw_r, my - ph_r, mx + pw_r, my + ph_r], outline=(232, 236, 242, 110), width=max(1, int(round(1.2 * scale_factor))))
+    for ox_s, oy_s, c_main, c_tick in ((sd, sd, col_sh, col_sh), (0, 0, col_hi, tick_hi)):
+        # Four illuminated rangefinder L-corners
+        r_draw.line([(rx0 + ox_s, ry0 + oy_s), (rx0 + corner_len + ox_s, ry0 + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx0 + ox_s, ry0 + oy_s), (rx0 + ox_s, ry0 + corner_len + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx1 - corner_len + ox_s, ry0 + oy_s), (rx1 + ox_s, ry0 + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx1 + ox_s, ry0 + oy_s), (rx1 + ox_s, ry0 + corner_len + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx0 + ox_s, ry1 + oy_s), (rx0 + corner_len + ox_s, ry1 + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx0 + ox_s, ry1 - corner_len + oy_s), (rx0 + ox_s, ry1 + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx1 - corner_len + ox_s, ry1 + oy_s), (rx1 + ox_s, ry1 + oy_s)], fill=c_main, width=lw)
+        r_draw.line([(rx1 + ox_s, ry1 - corner_len + oy_s), (rx1 + ox_s, ry1 + oy_s)], fill=c_main, width=lw)
+        # Edge midpoint registration ticks
+        r_draw.line([(mx + ox_s, ry0 + oy_s), (mx + ox_s, ry0 + tick_len + oy_s)], fill=c_tick, width=lw)
+        r_draw.line([(mx + ox_s, ry1 - tick_len + oy_s), (mx + ox_s, ry1 + oy_s)], fill=c_tick, width=lw)
+        r_draw.line([(rx0 + ox_s, my + oy_s), (rx0 + tick_len + ox_s, my + oy_s)], fill=c_tick, width=lw)
+        r_draw.line([(rx1 - tick_len + ox_s, my + oy_s), (rx1 + ox_s, my + oy_s)], fill=c_tick, width=lw)
+        # Center rangefinder coincidence patch
+        r_draw.rectangle(
+            [mx - pw_r + ox_s, my - ph_r + oy_s, mx + pw_r + ox_s, my + ph_r + oy_s],
+            outline=c_tick,
+            width=max(1, int(round(1.6 * scale_factor))),
+        )
+
+    # Illuminated warm-amber Leica M micro LED optical readout in bottom-right corner
+    led_str = "M11  ·  50mm  ·  f/2.0  ·  1/500"
+    f_led = _load_editorial_font(max(12, int(round(16 * scale_factor))), bold=True, serif=False, text=led_str)
+    bb_l = r_draw.textbbox((0, 0), led_str, font=f_led)
+    lw_t = bb_l[2] - bb_l[0]
+    lh_t = bb_l[3] - bb_l[1]
+    tx = rx1 - lw_t - max(16, int(round(24 * scale_factor)))
+    ty = ry1 - lh_t - max(14, int(round(20 * scale_factor)))
+    r_draw.text((tx + sd, ty + sd), led_str, font=f_led, fill=(0, 0, 0, 170))
+    r_draw.text((tx, ty), led_str, font=f_led, fill=(242, 186, 102, 235))
 
     return {
         "sharp_over": sharp_over,
@@ -4203,6 +4231,8 @@ def _prepare_photo_scene_context(
         "polaroid_scrapbook",
         "linen_portfolio_box",
         "sunlit_glass_vitrine",
+        "hexagon_mosaic_gallery",
+        "snapshot_freeze_hud",
     )
     has_card = bool(kb.caption_title and kb.caption_title.strip()) and (mode not in _integrated_caption_modes)
     card_fg: Optional[Image.Image] = None
@@ -4217,8 +4247,11 @@ def _prepare_photo_scene_context(
             caption_subtitle=kb.caption_subtitle or "",
             camera_badge=kb.camera_badge or "",
         )
-        if mode == "cinema_anamorphic":
+        if mode in ("cinema_anamorphic", "anamorphic_lens_breathe", "widescreen_diptych_story"):
             bar_h = max(0, int(round((height - width / 2.39) * 0.5)))
+            card_y = min(card_y, height - bar_h - card_fg.height - int(round(18 * scale_factor)))
+        elif mode == "telephoto_rack_dolly":
+            bar_h = max(0, int(round((height - width / 1.85) * 0.5)))
             card_y = min(card_y, height - bar_h - card_fg.height - int(round(18 * scale_factor)))
 
     bg_oversample = 1.12
@@ -4262,7 +4295,9 @@ def _prepare_photo_scene_context(
         ),
     }
 
+    from .cinema_effects import ALL_CINEMA_EFFECT_MODES, build_cinema_effect_assets
     from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, build_physical_3d_scene_assets
+    from .slideshow_3d_scenes import ALL_SLIDESHOW_3D_MODES, build_slideshow_3d_scene_assets
 
     if mode in ALL_PHYSICAL_3D_MODES:
         pal = _resolve_surface_palette(raw_primary, kb)
@@ -4293,6 +4328,68 @@ def _prepare_photo_scene_context(
                 else None
             ),
             make_surface_fn=_make_textured_surface_rgb,
+        )
+
+    elif mode in ALL_SLIDESHOW_3D_MODES:
+        pal = _resolve_surface_palette(raw_primary, kb)
+        ctx["surface_palette"] = pal["name"]
+        salient_uv = _detect_photo_salient_point(
+            raw_primary, kb.end_center if kb.end_center != (0.5, 0.48) else kb.start_center
+        )
+
+        def _load_companions() -> list[Image.Image]:
+            seen: set[str] = {str(Path(photo_path).resolve()).lower()} if Path(photo_path).exists() else set()
+            cand_paths: list[str] = []
+            for p_opt in (kb.secondary_source, kb.tertiary_source, *list(getattr(kb, "companion_sources", []) or [])):
+                if p_opt and Path(p_opt).exists():
+                    norm_p = str(Path(p_opt).resolve()).lower()
+                    if norm_p not in seen:
+                        seen.add(norm_p)
+                        cand_paths.append(p_opt)
+            card_max_dim = max(512, (max(width, height) * 2) // 3)
+            return [_load_graded_photo_rgb(p, color_grade_fx, max_dim=card_max_dim) for p in cand_paths[:8]]
+
+        ctx["slideshow_3d"] = build_slideshow_3d_scene_assets(
+            mode=mode,
+            raw_primary=raw_primary,
+            kb=kb,
+            width=width,
+            height=height,
+            scale_factor=scale_factor,
+            pal=pal,
+            focal_uv=salient_uv,
+            load_font_fn=_load_editorial_font,
+            wrap_text_fn=_wrap_editorial_text,
+            clean_badge_fn=_clean_editorial_badge,
+            load_companions_fn=_load_companions,
+            make_surface_fn=_make_textured_surface_rgb,
+        )
+
+    elif mode in ALL_CINEMA_EFFECT_MODES:
+        salient_uv = _detect_photo_salient_point(
+            raw_primary, kb.end_center if kb.end_center != (0.5, 0.48) else kb.start_center
+        )
+
+        def _load_cinema_companions() -> list[Image.Image]:
+            seen: set[str] = {str(Path(photo_path).resolve()).lower()} if Path(photo_path).exists() else set()
+            cand_paths: list[str] = []
+            for p_opt in (kb.secondary_source, kb.tertiary_source, *list(getattr(kb, "companion_sources", []) or [])):
+                if p_opt and Path(p_opt).exists():
+                    norm_p = str(Path(p_opt).resolve()).lower()
+                    if norm_p not in seen:
+                        seen.add(norm_p)
+                        cand_paths.append(p_opt)
+            comp_max_dim = max(512, (max(width, height) * 5) // 4)
+            return [_load_graded_photo_rgb(p, color_grade_fx, max_dim=comp_max_dim) for p in cand_paths[:4]]
+
+        ctx["cinema_fx"] = build_cinema_effect_assets(
+            mode=mode,
+            raw_primary=raw_primary,
+            kb=kb,
+            width=width,
+            height=height,
+            focal_uv=salient_uv,
+            load_companions_fn=_load_cinema_companions,
         )
 
     elif mode == "diptych_frame":
@@ -4831,10 +4928,18 @@ def _render_photo_frame_from_context(
     card_cy_ratio = ctx["card_cy_ratio"]
     eased = _ease_in_out_quintic(t_norm)
 
+    from .cinema_effects import ALL_CINEMA_EFFECT_MODES, render_cinema_effect_cpu
     from .physical_3d_scenes import ALL_PHYSICAL_3D_MODES, render_physical_3d_scene_cpu
+    from .slideshow_3d_scenes import ALL_SLIDESHOW_3D_MODES, render_slideshow_3d_scene_cpu
 
     if mode in ALL_PHYSICAL_3D_MODES:
         frame = render_physical_3d_scene_cpu(ctx["physical_3d"], width, height, t_norm, eased)
+
+    elif mode in ALL_SLIDESHOW_3D_MODES:
+        frame = render_slideshow_3d_scene_cpu(ctx["slideshow_3d"], width, height, t_norm, eased, duration=duration, fps=fps)
+
+    elif mode in ALL_CINEMA_EFFECT_MODES:
+        frame = render_cinema_effect_cpu(ctx["cinema_fx"], width, height, t_norm, eased, duration=duration, fps=fps)
 
     elif mode == "diptych_frame":
         fg_card_1 = ctx["fg_card_1"]

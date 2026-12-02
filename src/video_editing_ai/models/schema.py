@@ -55,6 +55,23 @@ PhotoModeType = Literal[
     "film_contact_loupe_3d",
     "sunlit_glass_vitrine",
     "darkroom_tray_ripples",
+    "snapshot_freeze_hud",
+    "coverflow_stage_3d",
+    "carousel_ring_3d",
+    "helix_spiral_3d",
+    "depth_cloud_flythrough_3d",
+    "photo_wall_swoop_3d",
+    "hexagon_mosaic_gallery",
+    "concentric_iris_mask",
+    "diagonal_slice_parallax",
+    "anamorphic_lens_breathe",
+    "cinema_shutter_whip",
+    "golden_projector_burn",
+    "widescreen_diptych_story",
+    "noir_chiaroscuro_sweep",
+    "cinema_iris_vignette_pull",
+    "quad_cinema_contact_reel",
+    "telephoto_rack_dolly",
 ]
 
 PhotoOverlayFxType = Literal[
@@ -128,6 +145,23 @@ VALID_PHOTO_MODES: tuple[str, ...] = (
     "film_contact_loupe_3d",
     "sunlit_glass_vitrine",
     "darkroom_tray_ripples",
+    "snapshot_freeze_hud",
+    "coverflow_stage_3d",
+    "carousel_ring_3d",
+    "helix_spiral_3d",
+    "depth_cloud_flythrough_3d",
+    "photo_wall_swoop_3d",
+    "hexagon_mosaic_gallery",
+    "concentric_iris_mask",
+    "diagonal_slice_parallax",
+    "anamorphic_lens_breathe",
+    "cinema_shutter_whip",
+    "golden_projector_burn",
+    "widescreen_diptych_story",
+    "noir_chiaroscuro_sweep",
+    "cinema_iris_vignette_pull",
+    "quad_cinema_contact_reel",
+    "telephoto_rack_dolly",
 )
 
 # Depth-warp photo modes disabled due to unnatural neural-depth cutout/bokeh artifacts
@@ -139,7 +173,33 @@ DISABLED_PHOTO_MODES: tuple[str, ...] = (
 DISABLED_PHOTO_MODE_FALLBACKS: dict[str, str] = {
     "cinematic_depth_3d": "parallax_gallery",
     "aperture_rack_focus": "optical_tilt_shift",
-    "dolly_zoom_vertigo": "cinema_anamorphic",
+    "dolly_zoom_vertigo": "cinema_gate_reveal",
+}
+
+# C-tier / redundant / synthetic-prop 3D photo modes retired from default AI curation (kept in VALID_PHOTO_MODES for legacy compatibility)
+RETIRED_PHOTO_MODES: tuple[str, ...] = (
+    "gallery_frame",
+    "links_white_matte",
+    "editorial_magazine",
+    "viewfinder_shutter_snap",
+    "archival_color_bloom",
+    "cinema_anamorphic",
+    "museum_easel_studio",
+    "linen_portfolio_box",
+    "sunlit_glass_vitrine",
+    "darkroom_tray_ripples",
+)
+RETIRED_PHOTO_MODE_UPGRADES: dict[str, str] = {
+    "gallery_frame": "passepartout_shadowbox",
+    "links_white_matte": "kinfolk_linen_folio",
+    "editorial_magazine": "swiss_monograph_grid",
+    "viewfinder_shutter_snap": "snapshot_freeze_hud",
+    "archival_color_bloom": "darkroom_developer_reveal",
+    "cinema_anamorphic": "anamorphic_lens_breathe",
+    "museum_easel_studio": "passepartout_shadowbox",
+    "linen_portfolio_box": "editorial_bookspread",
+    "sunlit_glass_vitrine": "museum_acrylic_float",
+    "darkroom_tray_ripples": "darkroom_developer_reveal",
 }
 
 FilmStockLookType = Literal[
@@ -530,41 +590,51 @@ class CreativeBrief(BaseModel):
     )
     enabled_photo_modes: list[PhotoModeType] = Field(
         default_factory=lambda: [
+            "anamorphic_lens_breathe",
+            "cinema_shutter_whip",
+            "golden_projector_burn",
+            "widescreen_diptych_story",
+            "noir_chiaroscuro_sweep",
+            "cinema_iris_vignette_pull",
+            "quad_cinema_contact_reel",
+            "telephoto_rack_dolly",
+            "cinema_gate_reveal",
+            "kinetic_triptych_reveal",
+            "film_strip_sprocket_glide",
+            "optical_tilt_shift",
+            "split_diopter_focus",
+            "snapshot_freeze_hud",
             "swiss_monograph_grid",
             "editorial_bookspread",
-            "museum_easel_studio",
             "analog_projector_slide",
-            "linen_portfolio_box",
             "film_contact_loupe_3d",
-            "sunlit_glass_vitrine",
-            "darkroom_tray_ripples",
+            "coverflow_stage_3d",
+            "carousel_ring_3d",
+            "helix_spiral_3d",
+            "depth_cloud_flythrough_3d",
+            "photo_wall_swoop_3d",
+            "hexagon_mosaic_gallery",
+            "concentric_iris_mask",
+            "diagonal_slice_parallax",
             "gallery_wall_triptych",
             "archival_lightbox_strip",
-            "optical_tilt_shift",
             "darkroom_developer_reveal",
-            "cinema_gate_reveal",
             "prism_glass_refraction",
             "venetian_sunbeam_pan",
             "vintage_postcard_deck",
-            "viewfinder_shutter_snap",
             "accordion_leporello_fold",
-            "film_strip_sprocket_glide",
             "museum_acrylic_float",
-            "kinetic_triptych_reveal",
             "passepartout_shadowbox",
             "kinfolk_linen_folio",
             "panoramic_frieze_scroll",
             "atelier_layered_duo",
             "leica_frame_finder",
-            "archival_color_bloom",
             "triptych_cinematic",
             "polaroid_scrapbook",
             "curator_loupe",
-            "editorial_magazine",
             "parallax_gallery",
             "diptych_frame",
             "contact_sheet_zoom",
-            "split_diopter_focus",
             "glassmorphic_pedestal",
             "medium_format_slide",
             "floating_tilt_plate",
@@ -741,6 +811,10 @@ class CulledSubClip(BaseModel):
     )
     tertiary_source_path: Optional[str] = Field(
         default=None, description="Optional third photo path for 3-panel triptych_cinematic layout"
+    )
+    companion_source_paths: list[str] = Field(
+        default_factory=list,
+        description="Optional additional companion photo paths (up to 8) for multi-card 3D gallery modes",
     )
     recommended_transition: Literal["none", "cut", "crossfade", "dissolve", "fade_black", "dip_to_white"] = Field(
         default="crossfade",
@@ -1235,8 +1309,25 @@ class KenBurnsConfig(BaseModel):
             "'analog_projector_slide' (35mm Leica slide optically projected onto warm textured plaster wall with focus lock & sunlit dust motes), "
             "'linen_portfolio_box' (open Belgian linen museum clamshell archival box on walnut desk with stacked rag prints & silk ribbon), "
             "'film_contact_loupe_3d' (3D angled 5000K backlit darkroom lightbox with 120 film strip & gliding convex brass optical loupe), "
-            "'sunlit_glass_vitrine' (recessed matted print under crystal-clear beveled architectural glass display top with live 3D parallax skylight reflection), or "
-            "'darkroom_tray_ripples' (fiber-base archival print submerged in glazed ceramic darkroom tray with refractive liquid ripples)."
+            "'sunlit_glass_vitrine' (recessed matted print under crystal-clear beveled architectural glass display top with live 3D parallax skylight reflection), "
+            "'darkroom_tray_ripples' (fiber-base archival print submerged in glazed ceramic darkroom tray with refractive liquid ripples), "
+            "'snapshot_freeze_hud' (white camera flash -> blurred B&W backdrop + CCW-tilted white-bordered color snapshot with inner camera viewfinder HUD), "
+            "'coverflow_stage_3d' (iTunes-style 3D Cover Flow card stage over dark reflective obsidian floor), "
+            "'carousel_ring_3d' (3D circular orbital gallery ring with depth dimming & optical DOF), "
+            "'helix_spiral_3d' (3D helical spiral gallery with vertical camera climb & rack focus), "
+            "'depth_cloud_flythrough_3d' (3D Z-depth floating rounded card cloud with optical rack-focus flythrough), "
+            "'photo_wall_swoop_3d' (4x3 white-bordered gallery photo wall on dark oiled walnut planks with 3D camera swoop), "
+            "'hexagon_mosaic_gallery' (matte warm cotton-paper hexagonal honeycomb mosaic with sequential photo reveal), "
+            "'concentric_iris_mask' (expanding concentric circular iris rings with hairline white dividers & differential scale), "
+            "'diagonal_slice_parallax' (42-degree diagonal multi-panel slice parallax sliding cleanly into alignment), "
+            "'anamorphic_lens_breathe' (2.39:1 widescreen Panavision 2x elliptical bokeh focus pull + subtle sapphire-amber streak), "
+            "'cinema_shutter_whip' (24fps horizontal 180-degree shutter motion-blur whip-pan deceleration into tack-sharp dolly), "
+            "'golden_projector_burn' (35mm Kodak splice amber light-burn bloom + subtle highlight halation settling to native clarity), "
+            "'widescreen_diptych_story' (2.39:1 CinemaScope 60/40 asymmetric split-screen pairing hero shot & harmonious detail/companion), "
+            "'noir_chiaroscuro_sweep' (Roger Deakins sculptural diagonal skylight shaft sweeping onto subject with lifted film toe), "
+            "'cinema_iris_vignette_pull' (35mm optical aperture iris expanding smoothly from subject focal point with counter-pull), "
+            "'quad_cinema_contact_reel' (2x2 widescreen dark cinema storyboard smoothly expanding hero panel to 100% full-bleed), or "
+            "'telephoto_rack_dolly' (1.85:1 135mm telephoto prime dolly-in with creamy radial outer lens bokeh & whisper halation)."
         ),
     )
     overlay_fx: PhotoOverlayFxType = Field(
@@ -1281,6 +1372,10 @@ class KenBurnsConfig(BaseModel):
     tertiary_source: Optional[str] = Field(
         default=None,
         description="Optional third photo file path for 3-panel triptych_cinematic / contact_sheet_zoom / criterion_atelier_split layouts",
+    )
+    companion_sources: list[str] = Field(
+        default_factory=list,
+        description="Optional additional companion photo paths (up to 8) for multi-card 3D gallery/wall/mosaic modes",
     )
     caption_title: Optional[str] = Field(
         default=None, description="Curated subject/artwork/landmark title displayed on the museum plaque"
@@ -1334,6 +1429,17 @@ class VisualTrackItem(BaseModel):
     paired_visual_source: Optional[str] = Field(
         default=None,
         description="Optional paired vertical photo/video path for rendering a 9:16 portrait video as a Live Video+Photo Diptych",
+    )
+    freeze_snapshot_at: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        description="Optional local timestamp (seconds from clip start) to trigger a snapshot_freeze_hud freeze-frame beat mid-video",
+    )
+    freeze_snapshot_duration: float = Field(
+        default=1.8,
+        ge=0.6,
+        le=4.0,
+        description="Duration in seconds of the mid-video snapshot_freeze_hud freeze-frame beat",
     )
     ken_burns: Optional[KenBurnsConfig] = Field(default=None, description="Ken Burns / Gallery Frame settings for photos")
     transition_in: TransitionConfig = Field(default_factory=TransitionConfig)
