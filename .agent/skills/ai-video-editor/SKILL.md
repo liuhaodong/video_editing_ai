@@ -51,6 +51,7 @@ Read only the specific reference file(s) needed for your current step or when sp
 | **Stage 55** | `visual_qc` | `ProxyWatchdownQCAgent` | `True` | `pacing_audit.json`, `timeline.yaml` -> `visual_qc_report.json` | [references/17_visual_qc_agent.md](references/17_visual_qc_agent.md) — Runs between Stage 50 (showrunner) and Stage 60 (production_director), sampling low-resolution boundary frames around cuts and Track V3 overlays to detect black flashes, frozen tail frames, subtitle/lower-third bounding-box overlaps, clipped luminance blocks, and uncrossfaded audio cut spikes. |
 | **Stage 60** | `production_director` | `ProductionDirectorAgent` | `True` | `creative_brief.json`, `paper_edit.json`, `pacing_audit.json`, `visual_qc_report.json`, `timeline.yaml` -> `director_review.json`, `timeline.yaml`, `storyboard.md` | [references/07_production_director_agent.md](references/07_production_director_agent.md) — Sole creative sign-off gatekeeper evaluating pacing_audit.json and visual_qc_report.json against the 6-dimension cinematic rubric, issuing beat-preserving chapter-scoped RevisionDirectives when needed, and writing director_review.json. |
 | **Stage 65** | `nle_exporter` | `NLEExportAgent` | `True` | `timeline.yaml` -> `timeline.fcpxml` | [references/18_nle_exporter_agent.md](references/18_nle_exporter_agent.md) — Emits a frame-accurate timeline.fcpxml (FCPXML 1.11 for DaVinci Resolve & Final Cut Pro) mapping Track V1 spine, V2 connected B-roll cutaways, V3 title lanes, A1-A3 audio lanes, and chapter markers alongside EDL, OTIO, SRT, and ASS sidecars. |
+| **Pre-Render Gate** | `critical_reviewer` | `CriticalFilmReviewer` *(Antigravity Subagent)* | `True` | `timeline.yaml`, `storyboard.md`, `director_screening_sheet.jpg`, `map_leg*_check.jpg`, `seg_frame_*.jpg` -> `VERDICT: APPROVED / REVISE` | [references/20_critical_film_reviewer_agent.md](references/20_critical_film_reviewer_agent.md) — Independent read-only festival/editorial critic run in multi-round `send_message` dialogue against the Executive Director across an 8-dimension >=9.5/10 rubric until unanimous `VERDICT: APPROVED`. |
 <!-- AGENT_REGISTRY_TABLE_END -->
 
 Additional rendering & contract schema specification: [references/10_contracts_and_rendering.md](references/10_contracts_and_rendering.md)
@@ -175,8 +176,8 @@ When the user asks for targeted edits (e.g., *"trim the second clip by 1.5s"*, *
    .venv/bin/python .agent/skills/ai-video-editor/scripts/ai_video_studio_skill.py render-segment --project-dir "<project_dir>" --start 0 --end 10 --fast-preview --extract-frames "1,5,8"
    ```
 
-### Phase 5: Executive Movie Production Director Visual Screening (`render-screening-sheet` & `director-audit`), Optional DI Color Grading & Full 4K HDR Render (`render-video`)
-1. Render the **4x3 Multimodal Director Screening Sheet** (`<project_dir>/cache/curation/director_screening_sheet.jpg`) and inspect via `read_file` to verify shot-to-shot consistency across V1/V2, neutral white gallery mattes, museum plaques, lower-thirds, and transitions:
+### Phase 5: Executive Movie Production Director Screening (`render-screening-sheet` & `director-audit`), Multi-Round Critical Film Reviewer Loop, Optional DI Color Grading & Full 4K HDR Render (`render-video`)
+1. Render the **4x3 Multimodal Director Screening Sheet** (`<project_dir>/cache/curation/director_screening_sheet.jpg`) and inspect via `read_file` to verify shot-to-shot consistency across V1/V2, full-screen photo modes, borderless vertical framing, museum plaques, lower-thirds, and transitions:
    ```bash
    .venv/bin/python .agent/skills/ai-video-editor/scripts/ai_video_studio_skill.py render-screening-sheet --project-dir "<project_dir>"
    ```
@@ -185,7 +186,11 @@ When the user asks for targeted edits (e.g., *"trim the second clip by 1.5s"*, *
    .venv/bin/python .agent/skills/ai-video-editor/scripts/ai_video_studio_skill.py recommend-color-grade --project-dir "<project_dir>"
    .venv/bin/python .agent/skills/ai-video-editor/scripts/ai_video_studio_skill.py render-color-scopes --project-dir "<project_dir>"
    ```
-2. Apply any final transition, duration, or Track V3 lower-third refinements via `apply-timeline-intelligence`, verify `director_review.json` (`overall_quality_score >= 9.0`), and render the full 4K 10-bit HLG HDR master:
+2. **Mandatory Multi-Round Director ↔ Critical Film Reviewer Loop** (see [references/20_critical_film_reviewer_agent.md](references/20_critical_film_reviewer_agent.md)):
+   - Run `director-audit`, generate fast preview verification frames via `render-segment` (opening/closing title cards, any rotated mobile videos, borderless vertical videos, map legs, and key highlights), and ensure `storyboard.md` + NLE exports match `timeline.yaml`.
+   - Define (once per session) a read-only `CriticalFilmReviewer` subagent (`define_subagent(Name="CriticalFilmReviewer", EnableWriteTools=False, ...)`) and launch **Round 1** via `invoke_subagent`.
+   - When `CriticalFilmReviewer` returns `VERDICT: REVISE`, fix all cited `[CRITICAL]` / `[MAJOR]` / `[MINOR]` items, regenerate `storyboard.md` / NLEs / `director-audit` / `render-screening-sheet --force`, re-render & visually inspect affected segments via `read_file`, and reply to the **same `CriticalFilmReviewer` `conversationId`** via `send_message` for Round 2, Round 3… until **`VERDICT: APPROVED`** (all 8 dimensions `>= 9.5/10`).
+3. Only **after unanimous `VERDICT: APPROVED`**, launch the full 4K 10-bit HLG HDR master render:
 ```bash
 .venv/bin/python .agent/skills/ai-video-editor/scripts/ai_video_studio_skill.py render-video --project-dir "<project_dir>" --extract-frames "2,6,16,30,52"
 ```
