@@ -194,3 +194,159 @@ def test_font_has_glyphs_rejects_notdef_tofu() -> None:
     font = titles._load_font_tier(44, tier="serif", bold=True, text="完 · 冬日记忆永存 東京・軽井沢")
     chars = [ch for ch in "完冬日记忆永存東京軽井沢"]
     assert titles._font_has_glyphs(font, chars) is True
+
+
+def test_fit_focal_cover_protects_face_headroom() -> None:
+    from PIL import Image
+    from video_editing_ai.renderer.cinema_effects import _fit_focal_cover
+
+    # Tall portrait image (1000x1500) with a bright blue face square high up at y in [0.15, 0.30]
+    src = Image.new("RGB", (1000, 1500), (20, 20, 20))
+    for y in range(225, 450):
+        for x in range(400, 600):
+            src.putpixel((x, y), (40, 160, 240))
+    # Crop into wide 16:9 box (1280x720) with focal centered mid-torso (0.5, 0.65)
+    cropped = _fit_focal_cover(
+        src,
+        1280,
+        720,
+        focal_uv=(0.5, 0.65),
+        zoom_bias=1.0,
+        face_boxes=[(0.40, 0.15, 0.60, 0.30)],
+    )
+    arr = np.asarray(cropped)
+    # The upper portion of the blue face box must still be visible inside the cropped result (not sliced off!)
+    blue_pixels = int(np.sum((arr[:, :, 2] > 200) & (arr[:, :, 0] < 80)))
+    assert blue_pixels > 5000
+
+
+def test_widescreen_diptych_twin_portrait_and_orientation_swap() -> None:
+    from PIL import Image
+    from video_editing_ai.models.schema import KenBurnsConfig
+    from video_editing_ai.renderer.cinema_effects import build_cinema_effect_assets
+
+    p1 = Image.new("RGB", (600, 900), (200, 100, 80))
+    p2 = Image.new("RGB", (600, 900), (80, 120, 200))
+    kb = KenBurnsConfig(mode="widescreen_diptych_story")
+    assets_twin = build_cinema_effect_assets(
+        mode="widescreen_diptych_story",
+        raw_primary=p1,
+        kb=kb,
+        width=1280,
+        height=720,
+        load_companions_fn=lambda: [p2],
+    )
+    assert assets_twin["bar_h"] == 0
+    assert assets_twin["active_h"] == 720
+    assert abs(assets_twin["split_ratio_start"] - 0.495) < 0.02
+
+    # Portrait primary + landscape companion should auto-place landscape on wider left panel
+    land_comp = Image.new("RGB", (1200, 800), (30, 210, 90))
+    assets_swap = build_cinema_effect_assets(
+        mode="widescreen_diptych_story",
+        raw_primary=p1,
+        kb=kb,
+        width=1280,
+        height=720,
+        load_companions_fn=lambda: [land_comp],
+    )
+    assert np.mean(np.asarray(assets_swap["left_rgb"])[:, :, 1]) > 180
+    assert np.mean(np.asarray(assets_swap["right_rgb"])[:, :, 0]) > 180
+
+
+def test_photo_curator_portrait_modes_and_zero_tech_colophon(tmp_path: Path) -> None:
+    from video_editing_ai.agents.plugins.motion_graphics_agent import MotionGraphicsAgent
+    from video_editing_ai.models.schema import (
+        ChapterPlan,
+        CreativeBrief,
+        CulledSubClip,
+        EditTimeline,
+        MediaIndex,
+        PaperEdit,
+        TimelineSettings,
+        VisualTrackItem,
+    )
+
+    brief = CreativeBrief(project_title="Tokyo Family", raw_user_prompt="Trip", duration_bucket="medium", target_duration_sec=120)
+    subclips = [
+        CulledSubClip(
+            subclip_id=f"port_{i}",
+            source_asset_id=f"pa_{i}",
+            source_path=f"/tmp/port_{i}.jpg",
+            filename=f"PORT_{i}.jpg",
+            media_type="photo",
+            normalized_timestamp=f"2026-12-08T11:0{i}:00Z",
+            in_tc=0.0,
+            out_tc=4.5,
+            duration=4.5,
+            orientation="portrait",
+            emotion_score=8.6,
+            aesthetic_score=8.7,
+        )
+        for i in range(4)
+    ]
+    bb = PipelineBlackboard(project_dir=tmp_path / "proj_port", media_dir=tmp_path)
+    bb.creative_brief = brief
+    bb.media_index = MediaIndex(source_directory=str(tmp_path), created_at="2026-12-08T00:00:00Z", subclips=subclips)
+    PhotoCuratorAgent().run(bb)
+    assert bb.photo_curation is not None
+    portrait_unsafe = {
+        "telephoto_rack_dolly",
+        "anamorphic_lens_breathe",
+        "cinema_gate_reveal",
+        "full_bleed",
+        "optical_tilt_shift",
+        "cinema_iris_vignette_pull",
+        "noir_chiaroscuro_sweep",
+        "golden_projector_burn",
+        "cinema_shutter_whip",
+    }
+    for item in bb.photo_curation.items:
+        if item.is_selected:
+            assert item.recommended_photo_mode not in portrait_unsafe
+            assert "a7c" not in (item.camera_badge or "").lower()
+
+    # Verify closing colophon emits zero technical camera/codec strings
+    bb.paper_edit = PaperEdit(
+        project_title="Tokyo Family",
+        story_arc_summary="Family winter journey",
+        chapters=[
+            ChapterPlan(chapter_id="c1", title="Ch1", narrative_goal="g1", selected_subclip_ids=["port_0"]),
+            ChapterPlan(chapter_id="c2", title="Ch2", narrative_goal="g2", selected_subclip_ids=["port_1"]),
+        ],
+    )
+    bb.timeline = EditTimeline(
+        project_name="Tokyo Family",
+        user_prompt="Trip",
+        settings=TimelineSettings(width=3840, height=2160, fps=30, hdr=True),
+        visual_track=[
+            VisualTrackItem(id="c1", type="photo", source="/tmp/port_0.jpg", timeline_start=0.0, duration=5.0),
+            VisualTrackItem(id="c2", type="photo", source="/tmp/port_1.jpg", timeline_start=5.0, duration=5.0),
+        ],
+    )
+    MotionGraphicsAgent().run(bb)
+    closing = next(t for t in bb.timeline.title_track if t.id == "title_closing")
+    joined = " | ".join(closing.colophon_lines).upper()
+    assert "OPTICS" not in joined
+    assert "BT.2020" not in joined
+    assert "HLG" not in joined
+    assert "A7C" not in joined
+
+
+def test_clean_editorial_vertical_geometry_and_zero_placeholder_kicker() -> None:
+    geom = compute_portrait_video_geometry(
+        width=3840,
+        height=2160,
+        src_w=1080,
+        src_h=1920,
+        has_portrait_editorial_side=True,
+        has_paired_photo=False,
+        has_doc_card=True,
+        has_bottom_seg_title=False,
+    )
+    assert geom["fg_h"] == 2160
+    assert geom["y0"] == 0
+    assert abs(geom["x_center"] - int(round(3840 * 0.30))) <= 2
+
+    src_text = Path("src/video_editing_ai/renderer/ffmpeg_composer.py").read_text(encoding="utf-8")
+    assert "SUMMER BREAK" not in src_text

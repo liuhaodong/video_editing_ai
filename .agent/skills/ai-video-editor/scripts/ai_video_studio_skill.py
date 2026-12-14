@@ -93,6 +93,7 @@ from video_editing_ai.agents import (  # noqa: E402
     render_director_screening_sheet,
     render_event_curation_boards,
     render_loupe_inspection_sheets,
+    render_portrait_face_audit_sheet,
     render_video_culling_contact_sheets,
     run_multi_agent_pipeline,
 )
@@ -1751,6 +1752,23 @@ def cmd_render_screening_sheet(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_render_face_audit(args: argparse.Namespace) -> int:
+    """Render zoomed 320x320 face-crop audit sheet across every photo currently in timeline.yaml."""
+    proj = Path(args.project_dir).resolve()
+    res = render_portrait_face_audit_sheet(
+        proj,
+        cols=int(getattr(args, "cols", 6) or 6),
+        crop_size=int(getattr(args, "crop_size", 320) or 320),
+    )
+    if args.output:
+        _write_json(Path(args.output).resolve(), res)
+    print(
+        f"Success! Audited {res['total_audited']} photos ({res['faces_detected']} faces, "
+        f"{res['low_eye_count']} low-eye flags) -> {res['sheet_path']}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ai_video_studio_skill",
@@ -2137,6 +2155,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_rss.add_argument("--force", action="store_true", default=False, help="Force re-render even if timeline SHA-1 matches cached screening sheet")
     p_rss.add_argument("--output", default=None, help="Optional output JPEG path")
     p_rss.set_defaults(func=cmd_render_screening_sheet)
+
+    # 18b. render-face-audit
+    p_rfa = sub.add_parser(
+        "render-face-audit",
+        help="Render zoomed 320x320 portrait face-crop audit sheet for every photo currently in timeline.yaml",
+    )
+    p_rfa.add_argument("--project-dir", required=True, help="Project workspace directory")
+    p_rfa.add_argument("--cols", type=int, default=6, help="Grid columns (default 6)")
+    p_rfa.add_argument("--crop-size", type=int, default=320, help="Face patch square size in px (default 320)")
+    p_rfa.add_argument("--output", default=None, help="Optional output JSON summary path")
+    p_rfa.set_defaults(func=cmd_render_face_audit)
 
     # 19. preview-travel-maps
     p_ptm = sub.add_parser(

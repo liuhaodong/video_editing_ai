@@ -33,6 +33,7 @@ from .photo_curator_agent import (
     render_curation_contact_sheets,
     render_event_curation_boards,
     render_loupe_inspection_sheets,
+    render_portrait_face_audit_sheet,
 )
 from .picture_editors import (
     DialogueEditorAgent,

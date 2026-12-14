@@ -421,6 +421,22 @@ def _strip_pix_fmt_args(enc_args: list[str]) -> list[str]:
     return cleaned
 
 
+def _build_portrait_feather_mask_png(out_png: Path, fg_w: int, fg_h: int, feather_px: int) -> Path:
+    """Create a horizontal cosine-feathered grayscale PNG mask (`fg_w x fg_h`) so vertical video melts softly into ambient wings."""
+    import numpy as np
+    from PIL import Image
+
+    fp = min(max(4, int(feather_px)), max(4, fg_w // 10))
+    ramp = np.linspace(0.0, np.pi, fp, dtype=np.float32)
+    fade = np.round((0.5 - 0.5 * np.cos(ramp)) * 255.0).astype(np.uint8)
+    row = np.full((fg_w,), 255, dtype=np.uint8)
+    row[:fp] = fade
+    row[-fp:] = fade[::-1]
+    arr = np.broadcast_to(row[None, :], (fg_h, fg_w)).copy()
+    Image.fromarray(arr, mode="L").save(out_png, "PNG")
+    return out_png
+
+
 def compute_portrait_video_geometry(
     *,
     width: int,
@@ -432,12 +448,12 @@ def compute_portrait_video_geometry(
     has_doc_card: bool,
     has_bottom_seg_title: bool,
 ) -> dict[str, Any]:
-    """Compute borderless, full-height immersive geometry for vertical/portrait video clips."""
+    """Compute borderless, full-height Clean Editorial Minimal geometry for vertical/portrait video clips."""
     if has_portrait_editorial_side:
-        fg_h = int(round(height * (0.86 if has_bottom_seg_title else 0.92))) & ~1
-        y_pos = int(round(height * 0.04))
-        x_center = int(round(width * 0.31))
-        x_expr = "(W*31/100)-(w/2)"
+        fg_h = int(height) & ~1
+        y_pos = 0
+        x_center = int(round(width * 0.30))
+        x_expr = "(W*30/100)-(w/2)"
     elif has_paired_photo:
         fg_h = int(round(height * (0.84 if (has_bottom_seg_title or has_doc_card) else 0.92))) & ~1
         y_pos = int(round(height * 0.04))
@@ -532,69 +548,57 @@ def _render_video_segment(
         from .ken_burns import _build_double_matte_card, _load_editorial_font, _load_graded_photo_rgb, _wrap_editorial_text
 
         if has_portrait_editorial_side:
-            # Soft ambient shadow behind borderless vertical video frame
+            # Clean Editorial Minimal split: rich obsidian-slate atmospheric gradient scrim + hairline + borderless floating typography
+            import numpy as np
+
             base_ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             sf = width / 1920.0
+            scrim_x0 = int(round(width * 0.34))
+            scrim_x_solid = int(round(width * 0.54))
+            scrim_arr = np.zeros((height, width, 4), dtype=np.uint8)
+            xs_idx = np.arange(width, dtype=np.float32)
+            t_ramp = np.clip((xs_idx - float(scrim_x0)) / float(max(2, scrim_x_solid - scrim_x0)), 0.0, 1.0)
+            t_smooth = t_ramp * t_ramp * (3.0 - 2.0 * t_ramp)
+            # Subtle vignette deepen from 212 at x=54% -> 228 at far right margin
+            t_tail = np.clip((xs_idx - float(scrim_x_solid)) / float(max(2, width - scrim_x_solid)), 0.0, 1.0)
+            alpha_row = np.round(t_smooth * 212.0 + t_tail * 16.0).astype(np.uint8)
+            scrim_arr[:, :, 0] = 12
+            scrim_arr[:, :, 1] = 15
+            scrim_arr[:, :, 2] = 22
+            scrim_arr[:, :, 3] = alpha_row[None, :]
+            base_ov = Image.alpha_composite(base_ov, Image.fromarray(scrim_arr, mode="RGBA"))
             draw = ImageDraw.Draw(base_ov)
-            p_geom = compute_portrait_video_geometry(
-                width=width,
-                height=height,
-                src_w=src_w,
-                src_h=src_h,
-                has_portrait_editorial_side=has_portrait_editorial_side,
-                has_paired_photo=has_paired_photo,
-                has_doc_card=has_doc_card,
-                has_bottom_seg_title=has_bottom_seg_title,
-            )
-            frame_w = p_geom["fg_w"]
-            frame_h = p_geom["fg_h"]
-            vx0 = p_geom["x0"]
-            vy0 = p_geom["y0"]
-            sh_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            ImageDraw.Draw(sh_layer).rectangle(
-                [vx0 - int(6 * sf), vy0 + int(14 * sf), vx0 + frame_w + int(10 * sf), vy0 + frame_h + int(22 * sf)],
-                fill=(0, 0, 0, 175),
-            )
-            sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=max(8, int(round(22 * sf)))))
-            ImageDraw.Draw(sh_layer).rectangle([vx0, vy0, vx0 + frame_w, vy0 + frame_h], fill=(0, 0, 0, 0))
-            base_ov.alpha_composite(sh_layer)
 
-            # Editorial Right-Side Monograph Typography Panel (frosted obsidian pill + champagne accent rule)
-            px0 = int(round(width * 0.54))
+            px0 = int(round(width * 0.56))
             px1 = int(round(width * 0.92))
-            py_mid = int(round(height * (0.44 if has_bottom_seg_title else 0.48)))
+            py_mid = int(round(height * (0.44 if has_bottom_seg_title else 0.49)))
             panel_w = px1 - px0
-            panel_h = int(round(270 * sf))
-            py0 = max(int(60 * sf), py_mid - panel_h // 2)
-            py1 = min(height - int(80 * sf), py0 + panel_h)
-            draw.rounded_rectangle(
-                [px0, py0, px1, py1],
-                radius=max(10, int(round(18 * sf))),
-                fill=(14, 16, 22, 168),
-                outline=(214, 198, 165, 115),
-                width=max(1, int(round(1.5 * sf))),
-            )
-            tx = px0 + int(round(44 * sf))
-            ty = py0 + int(round(48 * sf))
-            # Champagne accent hairline + kicker
-            draw.rectangle([tx, ty, tx + int(round(62 * sf)), ty + max(2, int(round(3 * sf)))], fill=(218, 194, 148, 235))
-            ty += int(round(22 * sf))
-            kicker_txt = (kb.camera_badge or "SUMMER BREAK · 2026").strip().upper()
-            f_kick = _load_editorial_font(max(11, int(round(16 * sf))), bold=False, serif=False, text=kicker_txt)
-            draw.text((tx, ty), kicker_txt, font=f_kick, fill=(218, 198, 162, 225))
-            ty += int(round(34 * sf))
+            tx = px0
             title_txt = (kb.caption_title or "").strip()
-            f_title = _load_editorial_font(max(18, int(round(44 * sf))), bold=True, serif=True, text=title_txt)
-            for ln in _wrap_editorial_text(draw, title_txt, f_title, panel_w - int(88 * sf), max_lines=2):
-                draw.text((tx, ty), ln, font=f_title, fill=(246, 243, 236, 250))
-                ty += int(round(54 * sf))
             sub_txt = (kb.caption_subtitle or "").strip()
+            kicker_txt = (kb.camera_badge or "").strip().upper()
+            block_h = int(round((140 + (34 if kicker_txt else 0) + (46 if sub_txt else 0)) * sf))
+            ty = max(int(80 * sf), py_mid - block_h // 2)
+
+            # Delicate champagne hairline rule
+            draw.rectangle([tx, ty, tx + int(round(72 * sf)), ty + max(2, int(round(3 * sf)))], fill=(224, 200, 156, 240))
+            ty += int(round(24 * sf))
+            if kicker_txt:
+                f_kick = _load_editorial_font(max(11, int(round(16 * sf))), bold=False, serif=False, text=kicker_txt)
+                draw.text((tx, ty), kicker_txt, font=f_kick, fill=(224, 204, 168, 225))
+                ty += int(round(32 * sf))
+            f_title = _load_editorial_font(max(18, int(round(46 * sf))), bold=True, serif=True, text=title_txt)
+            for ln in _wrap_editorial_text(draw, title_txt, f_title, panel_w, max_lines=2):
+                draw.text((tx + 1, ty + 2), ln, font=f_title, fill=(0, 0, 0, 120))
+                draw.text((tx, ty), ln, font=f_title, fill=(248, 245, 238, 252))
+                ty += int(round(58 * sf))
             if sub_txt:
-                ty += int(round(8 * sf))
-                f_sub = _load_editorial_font(max(12, int(round(24 * sf))), bold=False, serif=False, text=sub_txt)
-                for ln in _wrap_editorial_text(draw, sub_txt, f_sub, panel_w - int(88 * sf), max_lines=2):
-                    draw.text((tx, ty), ln, font=f_sub, fill=(214, 210, 202, 228))
-                    ty += int(round(32 * sf))
+                ty += int(round(10 * sf))
+                f_sub = _load_editorial_font(max(12, int(round(25 * sf))), bold=False, serif=False, text=sub_txt)
+                for ln in _wrap_editorial_text(draw, sub_txt, f_sub, panel_w, max_lines=2):
+                    draw.text((tx + 1, ty + 1), ln, font=f_sub, fill=(0, 0, 0, 110))
+                    draw.text((tx, ty), ln, font=f_sub, fill=(222, 218, 210, 235))
+                    ty += int(round(34 * sf))
             base_ov.save(card_png, "PNG")
         elif has_doc_card:
             render_frosted_video_overlay_png(
@@ -729,8 +733,16 @@ def _render_video_segment(
 
     speed_prefix = f"setpts={1.0 / item.speed:.4f}*PTS," if (item.speed != 1.0 and item.speed > 0) else ""
 
-    # Build filtergraph: borderless full-height 9:16 portrait live video over ambient darkroom backdrop
+    # Build filtergraph: Luminous feathered borderless vertical live video over luminous atmospheric backdrop
     filter_complex_parts: list[str] = []
+    next_in_idx = 1 if (has_audio and item.volume > 0.0) else 2
+    card_input_idx: Optional[int] = None
+    if card_png is not None and card_png.exists():
+        card_input_idx = next_in_idx
+        next_in_idx += 1
+    feather_png: Optional[Path] = None
+    fmask_idx: Optional[int] = None
+
     if is_portrait:
         p_geom = compute_portrait_video_geometry(
             width=width,
@@ -742,26 +754,53 @@ def _render_video_segment(
             has_doc_card=has_doc_card,
             has_bottom_seg_title=has_bottom_seg_title,
         )
+        fg_w = p_geom["fg_w"]
         fg_h = p_geom["fg_h"]
         y_pos = p_geom["y0"]
         x_expr = p_geom["x_expr"]
         inner_px = p_geom["inner_px"]
         outer_px = p_geom["outer_px"]
+        src_ar = float(src_w) / float(max(1, src_h))
+        # Subtle wider top-biased framing (1.04x) on 3:4 POV vertical clips for fuller horizontal presence
+        if 0.68 <= src_ar <= 0.85 and inner_px == 0:
+            up_w = (int(round(fg_w * 1.04)) + 1) & ~1
+            up_h = (int(round(fg_h * 1.04)) + 1) & ~1
+            crop_x = max(0, (up_w - fg_w) // 2)
+            crop_y = max(0, int(round((up_h - fg_h) * 0.36)))
+            fg_scale = f"scale={up_w}:{up_h}:flags=lanczos,crop={fg_w}:{fg_h}:{crop_x}:{crop_y}"
+        else:
+            fg_scale = f"scale={fg_w}:{fg_h}:flags=lanczos"
+
         if inner_px > 0 or outer_px > 0:
             fg_chain = (
-                f"[vfg]scale=-2:{fg_h}:flags=lanczos,"
+                f"[vfg]{fg_scale},"
                 f"pad=iw+{inner_px * 2}:ih+{inner_px * 2}:{inner_px}:{inner_px}:color=#24262C,"
                 f"pad=iw+{outer_px * 2}:ih+{outer_px * 2}:{outer_px}:{outer_px}:color=#F4EFE6[fg_framed];"
+                f"[bg_blur][fg_framed]overlay={x_expr}:{y_pos}[vbase]"
             )
         else:
-            fg_chain = f"[vfg]scale=-2:{fg_h}:flags=lanczos[fg_framed];"
+            feather_png = output_mp4.with_name(f".{output_mp4.stem}.feather_{os.getpid()}_{threading.get_ident()}.png")
+            feather_px = min(110, max(28, int(round(fg_w * 0.085))))
+            _build_portrait_feather_mask_png(feather_png, fg_w, fg_h, feather_px)
+            fmask_idx = next_in_idx
+            next_in_idx += 1
+            fg_chain = (
+                f"[vfg]{fg_scale},format=rgb24[fgrgb];"
+                f"[{fmask_idx}:v]format=gray[fmask];"
+                f"[fgrgb][fmask]alphamerge[fg_soft];"
+                f"[bg_blur][fg_soft]overlay={x_expr}:{y_pos}:format=auto[vbase]"
+            )
+
+        bg_sw = max(16, width // 8)
+        bg_sh = max(16, height // 8)
         filter_complex_parts.append(
             f"[0:v]{speed_prefix}split=2[vbg][vfg];"
-            f"[vbg]scale={width // 6}:{height // 6}:force_original_aspect_ratio=increase,"
-            f"crop={width // 6}:{height // 6},gblur=sigma=24,eq=brightness=-0.18:contrast=0.95:saturation=0.65,"
-            f"scale={width}:{height}:flags=bilinear,vignette=PI/3.6[bg_blur];"
+            f"[vbg]scale={bg_sw}:-2:flags=bilinear,"
+            f"crop={bg_sw}:'min(ih,{bg_sh})':0:'max(0,(ih-{bg_sh})*0.25)',"
+            f"scale={bg_sw}:{bg_sh}:flags=bilinear,gblur=sigma=38,"
+            f"eq=gamma=1.35:brightness=0.03:contrast=0.84:saturation=0.82,"
+            f"scale={width}:{height}:flags=bilinear,vignette=PI/5.2[bg_blur];"
             f"{fg_chain}"
-            f"[bg_blur][fg_framed]overlay={x_expr}:{y_pos}[vbase]"
         )
     else:
         filter_complex_parts.append(
@@ -770,10 +809,7 @@ def _render_video_segment(
         )
 
     cur_v = "[vbase]"
-    next_in_idx = 1 if (has_audio and item.volume > 0.0) else 2
-    if card_png is not None and card_png.exists():
-        card_input_idx = next_in_idx
-        next_in_idx += 1
+    if card_input_idx is not None:
         fo_st = max(0.2, dur - 0.45)
         filter_complex_parts.append(
             f"[{card_input_idx}:v]format=rgba,"
@@ -822,6 +858,8 @@ def _render_video_segment(
             cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
         if card_png is not None and card_png.exists():
             cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(card_png)])
+        if feather_png is not None and feather_png.exists():
+            cmd.extend(["-i", str(feather_png)])
         if extra_ov_inputs and not use_zero_copy_vt:
             cmd.extend(extra_ov_inputs)
 
@@ -916,6 +954,8 @@ def _render_video_segment(
             cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
         if card_png is not None and card_png.exists():
             cmd.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(card_png)])
+        if feather_png is not None and feather_png.exists():
+            cmd.extend(["-i", str(feather_png)])
         if extra_ov_inputs:
             cmd.extend(extra_ov_inputs)
 
@@ -1175,6 +1215,11 @@ def _render_video_segment(
         if card_png is not None:
             try:
                 card_png.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if feather_png is not None:
+            try:
+                feather_png.unlink(missing_ok=True)
             except OSError:
                 pass
 

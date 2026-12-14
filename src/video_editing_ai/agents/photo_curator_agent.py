@@ -248,6 +248,175 @@ def _parse_ts_seconds(iso_str: str) -> Optional[float]:
         return None
 
 
+def _register_heif_once() -> None:
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+
+
+def render_portrait_face_audit_sheet(
+    project_dir: str | Path,
+    cols: int = 6,
+    crop_size: int = 320,
+) -> dict[str, Any]:
+    """
+    Generate zoomed `crop_size x crop_size` portrait face-crop audit sheet(s) across EVERY photo
+    currently placed in `timeline.yaml` (fallback: selected items in `photo_curation.json`) so closed eyes,
+    half-blinks, or decapitated crops are caught immediately via `read_file`.
+    """
+    _register_heif_once()
+    proj = Path(project_dir).resolve()
+    tl_path = proj / "timeline.yaml"
+    pc_path = proj / "photo_curation.json"
+    cs_dir = proj / "contact_sheets"
+    cs_dir.mkdir(parents=True, exist_ok=True)
+
+    photo_entries: list[dict[str, Any]] = []
+    if tl_path.is_file():
+        tl = EditTimeline.from_yaml(tl_path)
+        for clip in tl.visual_track:
+            if clip.type != "photo":
+                continue
+            photo_entries.append(
+                {
+                    "clip_id": clip.id,
+                    "t_sec": float(clip.timeline_start),
+                    "source_path": clip.source,
+                    "mode": clip.ken_burns.mode if clip.ken_burns else "",
+                }
+            )
+            if clip.ken_burns and clip.ken_burns.secondary_source:
+                photo_entries.append(
+                    {
+                        "clip_id": f"{clip.id}_R",
+                        "t_sec": float(clip.timeline_start),
+                        "source_path": clip.ken_burns.secondary_source,
+                        "mode": clip.ken_burns.mode,
+                    }
+                )
+    elif pc_path.is_file():
+        rep = PhotoCurationReport.from_json_file(pc_path)
+        for idx, it in enumerate(rep.items):
+            if it.is_selected:
+                photo_entries.append(
+                    {
+                        "clip_id": it.subclip_id,
+                        "t_sec": float(idx * 4.5),
+                        "source_path": it.source_path,
+                        "mode": it.recommended_photo_mode,
+                    }
+                )
+
+    font_hdr = _get_cjk_font(14)
+    font_sub = _get_cjk_font(12)
+    crops_meta: list[dict[str, Any]] = []
+
+    def _analyze_one(entry: dict[str, Any]) -> tuple[Image.Image, dict[str, Any]]:
+        src = Path(entry["source_path"])
+        mm = int(entry["t_sec"] // 60)
+        ss = int(entry["t_sec"] % 60)
+        ts_lbl = f"{mm}:{ss:02d}"
+        if not src.is_file():
+            blank = Image.new("RGB", (crop_size, crop_size), (28, 32, 42))
+            return blank, {**entry, "ts_lbl": ts_lbl, "eye_open_score": 1.0, "has_face": False, "flag": "missing"}
+        perc = analyze_human_and_aesthetic_perception(src, src.name)
+        faces = list(perc.get("face_boxes") or [])
+        eye_score = float(perc.get("eye_open_score", 1.0))
+        with Image.open(src) as im:
+            rgb = ImageOps.exif_transpose(im).convert("RGB")
+            rw, rh = rgb.size
+            if faces:
+                # Zoom onto the face most at risk (primary or union if <=2 close faces; else largest face)
+                fx0, fy0, fx1, fy1 = faces[0]
+                fw = max(0.05, fx1 - fx0)
+                fh = max(0.05, fy1 - fy0)
+                pad_x = fw * 0.48
+                pad_y = fh * 0.48
+                cx0 = max(0, int(round((fx0 - pad_x) * rw)))
+                cy0 = max(0, int(round((fy0 - pad_y * 0.9) * rh)))
+                cx1 = min(rw, int(round((fx1 + pad_x) * rw)))
+                cy1 = min(rh, int(round((fy1 + pad_y * 1.1) * rh)))
+                side = max(64, max(cx1 - cx0, cy1 - cy0))
+                mid_x = (cx0 + cx1) // 2
+                mid_y = (cy0 + cy1) // 2
+                sx0 = max(0, min(rw - side, mid_x - side // 2))
+                sy0 = max(0, min(rh - side, mid_y - side // 2))
+                sx1 = min(rw, sx0 + side)
+                sy1 = min(rh, sy0 + side)
+                patch = rgb.crop((sx0, sy0, sx1, sy1)).resize((crop_size, crop_size), Image.Resampling.LANCZOS)
+                has_face = True
+            else:
+                # Center-upper square crop for frames without detected faces
+                side = min(rw, rh)
+                sx0 = (rw - side) // 2
+                sy0 = 0 if rh > rw else (rh - side) // 2
+                patch = rgb.crop((sx0, sy0, sx0 + side, sy0 + side)).resize((crop_size, crop_size), Image.Resampling.LANCZOS)
+                has_face = False
+        flag = "LOW_EYE" if (has_face and eye_score < 0.56) else ("FACE" if has_face else "NO_FACE")
+        return patch, {
+            **entry,
+            "filename": src.name,
+            "ts_lbl": ts_lbl,
+            "eye_open_score": round(eye_score, 3),
+            "has_face": has_face,
+            "face_count": len(faces),
+            "flag": flag,
+        }
+
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(photo_entries)))) as pool:
+        audited = list(pool.map(_analyze_one, photo_entries))
+
+    # Order face photos first (lowest eye score at top), then non-face frames
+    audited.sort(key=lambda pair: (0 if pair[1]["has_face"] else 1, pair[1]["eye_open_score"], pair[1]["t_sec"]))
+
+    cell_w = crop_size + 16
+    cell_h = crop_size + 58
+    pad = 12
+    total_n = len(audited)
+    rows = max(1, (total_n + cols - 1) // cols)
+    canvas_w = cols * cell_w + (cols + 1) * pad
+    canvas_h = rows * cell_h + (rows + 1) * pad + 48
+    canvas = Image.new("RGB", (canvas_w, canvas_h), (12, 16, 24))
+    draw = ImageDraw.Draw(canvas)
+    draw.text(
+        (pad, 14),
+        f"PORTRAIT FACE-CROP AUDIT ({total_n} Plates — Sorted Worst Eye-Open First | Red <0.56, Green >=0.56, Slate=NoFace)",
+        fill=(248, 220, 128),
+        font=font_hdr,
+    )
+
+    for idx, (patch, meta) in enumerate(audited):
+        r = idx // cols
+        c = idx % cols
+        x0 = pad + c * (cell_w + pad)
+        y0 = 48 + pad + r * (cell_h + pad)
+        if meta["flag"] == "LOW_EYE":
+            bcol = (239, 68, 68)
+        elif meta["has_face"]:
+            bcol = (16, 185, 129)
+        else:
+            bcol = (100, 116, 139)
+        draw.rectangle([x0, y0, x0 + cell_w, y0 + cell_h], fill=(22, 28, 40), outline=bcol, width=2)
+        eye_txt = f"eye={meta['eye_open_score']:.2f}" if meta["has_face"] else "no-face"
+        draw.text((x0 + 8, y0 + 5), f"{meta['clip_id']} @{meta['ts_lbl']} • {eye_txt}", fill=bcol, font=font_hdr)
+        canvas.paste(patch, (x0 + 8, y0 + 28))
+        draw.text((x0 + 8, y0 + cell_h - 24), f"{meta.get('filename', '')[:26]} ({meta.get('mode', '')[:12]})", fill=(215, 222, 234), font=font_sub)
+        crops_meta.append(meta)
+
+    out_path = cs_dir / "portrait_faces_sheet.jpg"
+    canvas.save(out_path, quality=90)
+    return {
+        "sheet_path": str(out_path),
+        "total_audited": total_n,
+        "low_eye_count": sum(1 for m in crops_meta if m["flag"] == "LOW_EYE"),
+        "faces_detected": sum(1 for m in crops_meta if m["has_face"]),
+        "items": crops_meta,
+    }
+
+
 _DEDICATED_CAMERA_BRANDS = (
     "sony",
     "ilce",
@@ -582,14 +751,16 @@ class PhotoCuratorAgent(BaseEditingAgent):
             percep_taste = float(metrics["overall_taste_score"])
             neural_taste = float(n_metrics["neural_aesthetic_score"]) if n_metrics is not None else None
             story_rel = float(n_metrics["story_relevance_score"]) if n_metrics is not None else 0.0
+            eye_val = float(metrics["eye_open_score"])
+            has_faces = bool(metrics.get("face_boxes"))
+            # Strictly demote closed-eye / blinking portraits so sharp open-eyed burst siblings always win
+            blink_pen = min(3.2, (0.60 - eye_val) * 5.5) if (has_faces and eye_val < 0.56) else 0.0
+            blur_pen = 1.1 if metrics.get("blur_type") == "motion_or_defocus_blur" else 0.0
             if neural_taste is not None:
-                eye_val = float(metrics["eye_open_score"])
-                has_faces = bool(metrics.get("face_boxes"))
-                blink_pen = (0.52 - eye_val) * 2.2 if (has_faces and eye_val < 0.48) else 0.0
-                blur_pen = 1.1 if metrics.get("blur_type") == "motion_or_defocus_blur" else 0.0
                 base_taste = round(0.55 * neural_taste + 0.45 * percep_taste - blink_pen - blur_pen, 2)
             else:
-                base_taste = percep_taste
+                # Note: percep_taste already applies blur_adjust inside semantic_intelligence.py
+                base_taste = round(percep_taste - blink_pen, 2)
 
             is_fav = bool(getattr(sc, "is_favorite", False))
             cam_bonus = 0.25 if is_ded_cam else 0.0
@@ -664,11 +835,12 @@ class PhotoCuratorAgent(BaseEditingAgent):
             members_by_cluster.setdefault(item.cluster_id, []).append(item)
 
         deduped_pool: list[CuratedPhotoItem] = []
-        for cid, members in members_by_cluster.items():
+        for cid, member_indices in members_by_cluster.items():
             members_sorted = sorted(
-                members,
+                members_by_cluster[cid],
                 key=lambda it: (
-                    it.is_favorite,
+                    1 if (it.is_favorite and it.eye_open_score >= 0.48) else 0,
+                    1 if it.eye_open_score >= 0.56 else 0,
                     it.overall_taste_score
                     + it.story_relevance_score * 0.45
                     + subclip_by_id[it.subclip_id].brief_match_boost * 0.45,
@@ -682,7 +854,7 @@ class PhotoCuratorAgent(BaseEditingAgent):
             hero.burst_alternatives = [dup.subclip_id for dup in members_sorted[1:4]]
             deduped_pool.append(hero)
             for dup in members_sorted[1:]:
-                if dup.eye_open_score < 0.48 and hero.eye_open_score >= 0.55:
+                if dup.eye_open_score < 0.56 and hero.eye_open_score >= 0.56:
                     dup.rejection_reason = f"closed_eyes_in_burst_inferior_to_{hero.filename}"
                 elif dup.blur_type == "motion_or_defocus_blur" and hero.blur_type != "motion_or_defocus_blur":
                     dup.rejection_reason = f"motion_blur_inferior_to_{hero.filename}"
@@ -1021,34 +1193,37 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 and (sel_it.subject_category in ("landscape_vista", "architecture", "nature_wildlife", "scenic_detail", "establishing", "landscape", "vista") or sel_it.portrait_warmth_score < 8.5)
             )
             if sel_sc.orientation == "portrait":
+                # Portrait stills must use multi-panel diptych/triptych or full-height portrait-safe modes,
+                # NEVER solo wide landscape cover-crop modes that slice heads/subjects off-frame.
+                has_partner = bool(sel_it.paired_with_subclip_id or len(active_selects) >= 2)
                 structural_prefs = [
-                    "cinema_iris_vignette_pull",
-                    "noir_chiaroscuro_sweep",
-                    "telephoto_rack_dolly",
-                    "golden_projector_burn",
-                    "cinema_shutter_whip",
-                    "full_bleed",
-                    "widescreen_diptych_story",
-                    "anamorphic_lens_breathe",
-                    "optical_tilt_shift",
-                    "cinema_gate_reveal",
-                    "prism_glass_refraction",
-                    "venetian_sunbeam_pan",
+                    *(["widescreen_diptych_story"] if has_partner else []),
+                    "diptych_frame",
                     "editorial_bookspread",
-                    "snapshot_freeze_hud",
-                    "coverflow_stage_3d",
-                    "photo_wall_swoop_3d",
+                    "triptych_cinematic",
+                    "atelier_layered_duo",
                     "kinfolk_linen_folio",
                     "museum_acrylic_float",
-                    "passepartout_shadowbox",
-                    "vintage_postcard_deck",
-                    "atelier_layered_duo",
                     "floating_tilt_plate",
                     "medium_format_slide",
                     "polaroid_scrapbook",
-                    "triptych_cinematic",
                     "parallax_gallery",
                 ]
+                portrait_unsafe = {
+                    "telephoto_rack_dolly",
+                    "anamorphic_lens_breathe",
+                    "cinema_gate_reveal",
+                    "full_bleed",
+                    "optical_tilt_shift",
+                    "cinema_iris_vignette_pull",
+                    "noir_chiaroscuro_sweep",
+                    "golden_projector_burn",
+                    "cinema_shutter_whip",
+                    "venetian_sunbeam_pan",
+                    "prism_glass_refraction",
+                }
+                if not has_partner:
+                    portrait_unsafe.add("widescreen_diptych_story")
             elif len(active_selects) >= 3 and idx_sel % 3 == 0:
                 structural_prefs = [
                     "widescreen_diptych_story",
@@ -1121,14 +1296,23 @@ class PhotoCuratorAgent(BaseEditingAgent):
                 ]
 
             # Filter by client-enabled modes and balance choreographic variety across chapters
-            valid_prefs = [m for m in structural_prefs if m in client_modes]
-            if not valid_prefs:
-                valid_prefs = list(client_modes)
+            if sel_sc.orientation == "portrait":
+                valid_prefs = [m for m in structural_prefs if (m in client_modes or m in ("diptych_frame", "parallax_gallery"))]
+                if not valid_prefs:
+                    valid_prefs = ["diptych_frame", "parallax_gallery"]
+                safe_pool = [m for m in valid_prefs if m not in portrait_unsafe]
+                if safe_pool:
+                    valid_prefs = safe_pool
+                candidates = [m for m in valid_prefs if m != prev_assigned_mode] or valid_prefs
+            else:
+                valid_prefs = [m for m in structural_prefs if m in client_modes]
+                if not valid_prefs:
+                    valid_prefs = list(client_modes)
 
-            candidates = [m for m in valid_prefs if m != prev_assigned_mode]
-            if not candidates:
-                alt_modes = [m for m in client_modes if m != prev_assigned_mode]
-                candidates = alt_modes if alt_modes else valid_prefs
+                candidates = [m for m in valid_prefs if m != prev_assigned_mode]
+                if not candidates:
+                    alt_modes = [m for m in client_modes if m != prev_assigned_mode]
+                    candidates = alt_modes if alt_modes else valid_prefs
 
             rank_map = {m: r for r, m in enumerate(valid_prefs)}
             chosen_mode = min(candidates, key=lambda m: (mode_usage.get(m, 0), rank_map.get(m, 999)))
@@ -1501,6 +1685,175 @@ def _render_photo_tile_image(
             return rgb.copy()
     except Exception:
         return None
+
+
+def _register_heif_once() -> None:
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+
+
+def render_portrait_face_audit_sheet(
+    project_dir: str | Path,
+    cols: int = 6,
+    crop_size: int = 320,
+) -> dict[str, Any]:
+    """
+    Generate zoomed `crop_size x crop_size` portrait face-crop audit sheet(s) across EVERY photo
+    currently placed in `timeline.yaml` (fallback: selected items in `photo_curation.json`) so closed eyes,
+    half-blinks, or decapitated crops are caught immediately via `read_file`.
+    """
+    _register_heif_once()
+    proj = Path(project_dir).resolve()
+    tl_path = proj / "timeline.yaml"
+    pc_path = proj / "photo_curation.json"
+    cs_dir = proj / "contact_sheets"
+    cs_dir.mkdir(parents=True, exist_ok=True)
+
+    photo_entries: list[dict[str, Any]] = []
+    if tl_path.is_file():
+        tl = EditTimeline.from_yaml(tl_path)
+        for clip in tl.visual_track:
+            if clip.type != "photo":
+                continue
+            photo_entries.append(
+                {
+                    "clip_id": clip.id,
+                    "t_sec": float(clip.timeline_start),
+                    "source_path": clip.source,
+                    "mode": clip.ken_burns.mode if clip.ken_burns else "",
+                }
+            )
+            if clip.ken_burns and clip.ken_burns.secondary_source:
+                photo_entries.append(
+                    {
+                        "clip_id": f"{clip.id}_R",
+                        "t_sec": float(clip.timeline_start),
+                        "source_path": clip.ken_burns.secondary_source,
+                        "mode": clip.ken_burns.mode,
+                    }
+                )
+    elif pc_path.is_file():
+        rep = PhotoCurationReport.from_json_file(pc_path)
+        for idx, it in enumerate(rep.items):
+            if it.is_selected:
+                photo_entries.append(
+                    {
+                        "clip_id": it.subclip_id,
+                        "t_sec": float(idx * 4.5),
+                        "source_path": it.source_path,
+                        "mode": it.recommended_photo_mode,
+                    }
+                )
+
+    font_hdr = _get_cjk_font(14)
+    font_sub = _get_cjk_font(12)
+    crops_meta: list[dict[str, Any]] = []
+
+    def _analyze_one(entry: dict[str, Any]) -> tuple[Image.Image, dict[str, Any]]:
+        src = Path(entry["source_path"])
+        mm = int(entry["t_sec"] // 60)
+        ss = int(entry["t_sec"] % 60)
+        ts_lbl = f"{mm}:{ss:02d}"
+        if not src.is_file():
+            blank = Image.new("RGB", (crop_size, crop_size), (28, 32, 42))
+            return blank, {**entry, "ts_lbl": ts_lbl, "eye_open_score": 1.0, "has_face": False, "flag": "missing"}
+        perc = analyze_human_and_aesthetic_perception(src, src.name)
+        faces = list(perc.get("face_boxes") or [])
+        eye_score = float(perc.get("eye_open_score", 1.0))
+        with Image.open(src) as im:
+            rgb = ImageOps.exif_transpose(im).convert("RGB")
+            rw, rh = rgb.size
+            if faces:
+                # Zoom onto the face most at risk (primary or union if <=2 close faces; else largest face)
+                fx0, fy0, fx1, fy1 = faces[0]
+                fw = max(0.05, fx1 - fx0)
+                fh = max(0.05, fy1 - fy0)
+                pad_x = fw * 0.48
+                pad_y = fh * 0.48
+                cx0 = max(0, int(round((fx0 - pad_x) * rw)))
+                cy0 = max(0, int(round((fy0 - pad_y * 0.9) * rh)))
+                cx1 = min(rw, int(round((fx1 + pad_x) * rw)))
+                cy1 = min(rh, int(round((fy1 + pad_y * 1.1) * rh)))
+                side = max(64, max(cx1 - cx0, cy1 - cy0))
+                mid_x = (cx0 + cx1) // 2
+                mid_y = (cy0 + cy1) // 2
+                sx0 = max(0, min(rw - side, mid_x - side // 2))
+                sy0 = max(0, min(rh - side, mid_y - side // 2))
+                sx1 = min(rw, sx0 + side)
+                sy1 = min(rh, sy0 + side)
+                patch = rgb.crop((sx0, sy0, sx1, sy1)).resize((crop_size, crop_size), Image.Resampling.LANCZOS)
+                has_face = True
+            else:
+                # Center-upper square crop for frames without detected faces
+                side = min(rw, rh)
+                sx0 = (rw - side) // 2
+                sy0 = 0 if rh > rw else (rh - side) // 2
+                patch = rgb.crop((sx0, sy0, sx0 + side, sy0 + side)).resize((crop_size, crop_size), Image.Resampling.LANCZOS)
+                has_face = False
+        flag = "LOW_EYE" if (has_face and eye_score < 0.56) else ("FACE" if has_face else "NO_FACE")
+        return patch, {
+            **entry,
+            "filename": src.name,
+            "ts_lbl": ts_lbl,
+            "eye_open_score": round(eye_score, 3),
+            "has_face": has_face,
+            "face_count": len(faces),
+            "flag": flag,
+        }
+
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(photo_entries)))) as pool:
+        audited = list(pool.map(_analyze_one, photo_entries))
+
+    # Order face photos first (lowest eye score at top), then non-face frames
+    audited.sort(key=lambda pair: (0 if pair[1]["has_face"] else 1, pair[1]["eye_open_score"], pair[1]["t_sec"]))
+
+    cell_w = crop_size + 16
+    cell_h = crop_size + 58
+    pad = 12
+    total_n = len(audited)
+    rows = max(1, (total_n + cols - 1) // cols)
+    canvas_w = cols * cell_w + (cols + 1) * pad
+    canvas_h = rows * cell_h + (rows + 1) * pad + 48
+    canvas = Image.new("RGB", (canvas_w, canvas_h), (12, 16, 24))
+    draw = ImageDraw.Draw(canvas)
+    draw.text(
+        (pad, 14),
+        f"PORTRAIT FACE-CROP AUDIT ({total_n} Plates — Sorted Worst Eye-Open First | Red <0.56, Green >=0.56, Slate=NoFace)",
+        fill=(248, 220, 128),
+        font=font_hdr,
+    )
+
+    for idx, (patch, meta) in enumerate(audited):
+        r = idx // cols
+        c = idx % cols
+        x0 = pad + c * (cell_w + pad)
+        y0 = 48 + pad + r * (cell_h + pad)
+        if meta["flag"] == "LOW_EYE":
+            bcol = (239, 68, 68)
+        elif meta["has_face"]:
+            bcol = (16, 185, 129)
+        else:
+            bcol = (100, 116, 139)
+        draw.rectangle([x0, y0, x0 + cell_w, y0 + cell_h], fill=(22, 28, 40), outline=bcol, width=2)
+        eye_txt = f"eye={meta['eye_open_score']:.2f}" if meta["has_face"] else "no-face"
+        draw.text((x0 + 8, y0 + 5), f"{meta['clip_id']} @{meta['ts_lbl']} • {eye_txt}", fill=bcol, font=font_hdr)
+        canvas.paste(patch, (x0 + 8, y0 + 28))
+        draw.text((x0 + 8, y0 + cell_h - 24), f"{meta.get('filename', '')[:26]} ({meta.get('mode', '')[:12]})", fill=(215, 222, 234), font=font_sub)
+        crops_meta.append(meta)
+
+    out_path = cs_dir / "portrait_faces_sheet.jpg"
+    canvas.save(out_path, quality=90)
+    return {
+        "sheet_path": str(out_path),
+        "total_audited": total_n,
+        "low_eye_count": sum(1 for m in crops_meta if m["flag"] == "LOW_EYE"),
+        "faces_detected": sum(1 for m in crops_meta if m["has_face"]),
+        "items": crops_meta,
+    }
 
 
 def render_curation_contact_sheets(

@@ -33,9 +33,9 @@ def _get_vignette_mask_gpu(
     width: int,
     device: torch.device,
     dtype: torch.dtype,
-    angle: float = 3.141592653589793 / 3.6,
+    angle: float = 3.141592653589793 / 5.2,
 ) -> torch.Tensor:
-    """Cached radial cos^4 vignette mask `(1, 1, H, W)` matching FFmpeg `vignette=PI/3.6` on GPU."""
+    """Cached radial cos^4 vignette mask `(1, 1, H, W)` matching soft FFmpeg `vignette=PI/5.2` on GPU."""
     key = (height, width, str(device), str(dtype))
     cached = _VIGNETTE_CACHE.get(key)
     if cached is not None:
@@ -56,30 +56,59 @@ def _compose_portrait_darkroom_gpu(
     y0: int,
     inner_px: int,
     outer_px: int,
+    frame_indices: Optional[list[int]] = None,
+    total_frames: int = 1,
+    src_aspect: float = 0.5625,
 ) -> torch.Tensor:
-    """Compose 4K darkroom velvet bokeh + radial vignette + double-matted 9:16 video 100% on GPU."""
+    """Compose luminous atmospheric bokeh + gentle push-in + cosine-feathered vertical video 100% on GPU."""
     b, _, fg_h, fg_w = fg_bchw.shape
     device = fg_bchw.device
     dtype = fg_bchw.dtype
 
-    # 1. Center aspect-fill crop of portrait foreground -> fast 1/12-res 3-pass box-Gaussian bokeh blur on GPU
+    # 1. Upper-middle biased aspect-fill crop -> luminous sky/trees bokeh blur on GPU
     crop_h = max(2, min(fg_h, int(round(fg_w * height / float(max(1, width))))))
-    cy0 = (fg_h - crop_h) // 2
+    cy0 = max(0, int((fg_h - crop_h) * 0.25))
     bg_src = fg_bchw[:, :, cy0 : cy0 + crop_h, :]
     small_h = max(16, height // 12)
     small_w = max(16, width // 12)
     bg = F.interpolate(bg_src, size=(small_h, small_w), mode="bilinear", align_corners=False)
-    for _ in range(3):
+    for _ in range(4):
         bg = F.avg_pool2d(bg, kernel_size=15, stride=1, padding=7, count_include_pad=False)
-    # Velvety darkroom tone: eq=brightness=-0.20:contrast=0.95:saturation=0.60
-    bg = ((bg - 0.5) * 0.95 + 0.5 - 0.20).clamp_(0.0, 1.0)
+    # Luminous shadow lift + soft contrast (gamma=1.35 equivalent + brightness=0.03 + contrast=0.84)
+    bg = bg.clamp_(0.0, 1.0).pow(1.0 / 1.35)
+    bg = ((bg - 0.5) * 0.84 + 0.53).clamp_(0.0, 1.0)
     luma = 0.2627 * bg[:, 0:1] + 0.6780 * bg[:, 1:2] + 0.0593 * bg[:, 2:3]
-    bg = torch.lerp(luma, bg, 0.60).clamp_(0.0, 1.0)
+    bg = torch.lerp(luma, bg, 0.82).clamp_(0.0, 1.0)
     canvas = F.interpolate(bg, size=(height, width), mode="bilinear", align_corners=False)
     vig = _get_vignette_mask_gpu(height, width, device, dtype)
     canvas.mul_(vig)
 
-    # 2. Composite portrait video onto darkroom bokeh backdrop (borderless smooth blend when inner/outer == 0)
+    # 1b. Gentle top-biased cinematic push-in on standalone borderless clips (1.00->1.045, or 1.04->1.09 for 3:4 POV)
+    fg_work = fg_bchw
+    if inner_px == 0 and outer_px == 0 and frame_indices and len(frame_indices) == b and total_frames > 1:
+        is_pov_34 = 0.68 <= float(src_aspect) <= 0.85
+        z_start, z_end = (1.04, 1.09) if is_pov_34 else (1.00, 1.045)
+        cy_bias = 0.36 if is_pov_34 else 0.42
+        base_gy = torch.linspace(-1.0, 1.0, fg_h, device=device, dtype=torch.float32).view(1, fg_h, 1)
+        base_gx = torch.linspace(-1.0, 1.0, fg_w, device=device, dtype=torch.float32).view(1, 1, fg_w)
+        zoomed_slices: list[torch.Tensor] = []
+        denom = float(max(1, total_frames - 1))
+        for bi, f_i in enumerate(frame_indices):
+            t_n = min(1.0, max(0.0, float(f_i) / denom))
+            eased = t_n * t_n * (3.0 - 2.0 * t_n)
+            zm = z_start + (z_end - z_start) * eased
+            if zm <= 1.001:
+                zoomed_slices.append(fg_bchw[bi : bi + 1])
+                continue
+            y_shift = (cy_bias - 0.5) * 2.0 * (1.0 - 1.0 / zm)
+            gx = (base_gx / zm).expand(1, fg_h, fg_w)
+            gy = (base_gy / zm + y_shift).expand(1, fg_h, fg_w)
+            grid = torch.stack((gx, gy), dim=-1)
+            samp = F.grid_sample(fg_bchw[bi : bi + 1].float(), grid, mode="bilinear", padding_mode="border", align_corners=False)
+            zoomed_slices.append(samp.to(dtype=dtype))
+        fg_work = torch.cat(zoomed_slices, dim=0)
+
+    # 2. Composite portrait video onto luminous bokeh backdrop (wider cosine feather when inner/outer == 0)
     pad_tot = inner_px + outer_px
     frame_w = fg_w + pad_tot * 2
     frame_h = fg_h + pad_tot * 2
@@ -94,9 +123,9 @@ def _compose_portrait_darkroom_gpu(
             ix0, iy0 = fx0 + outer_px, fy0 + outer_px
             canvas[:, :, iy0 : iy0 + fg_h + inner_px * 2, ix0 : ix0 + fg_w + inner_px * 2] = charcoal
         vx0, vy0 = fx0 + pad_tot, fy0 + pad_tot
-        canvas[:, :, vy0 : vy0 + fg_h, vx0 : vx0 + fg_w] = fg_bchw
+        canvas[:, :, vy0 : vy0 + fg_h, vx0 : vx0 + fg_w] = fg_work
     else:
-        edge_feather = min(20, max(4, fg_w // 64))
+        edge_feather = min(110, max(28, int(round(fg_w * 0.085))))
         if edge_feather > 0 and fg_w > edge_feather * 4:
             ramp = np.linspace(0.0, np.pi, edge_feather, dtype=np.float32)
             fade = (0.5 - 0.5 * np.cos(ramp)).astype(np.float32)
@@ -105,9 +134,9 @@ def _compose_portrait_darkroom_gpu(
             alpha_np[-edge_feather:] = fade[::-1]
             alpha_w = torch.from_numpy(alpha_np).to(device=device, dtype=dtype).view(1, 1, 1, fg_w)
             bg_roi = canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w]
-            canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w] = bg_roi * (1.0 - alpha_w) + fg_bchw * alpha_w
+            canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w] = bg_roi * (1.0 - alpha_w) + fg_work * alpha_w
         else:
-            canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w] = fg_bchw
+            canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w] = fg_work
     return canvas
 
 
@@ -639,6 +668,9 @@ def render_video_segment_gpu(
                                     y0=py0,
                                     inner_px=p_in,
                                     outer_px=p_out,
+                                    frame_indices=b_idxs,
+                                    total_frames=max(1, int(round(dur * fps))),
+                                    src_aspect=float(src_w) / float(max(1, src_h)),
                                 )
                             out_gpu = _apply_video_grade_batch_gpu(
                                 x_bchw=x_gpu,

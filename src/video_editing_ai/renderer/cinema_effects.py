@@ -52,14 +52,45 @@ ALL_CINEMA_EFFECT_MODES: frozenset[str] = frozenset(CINEMA_EFFECT_MODES)
 # ==============================================================================
 
 
+def _detect_pil_face_boxes_norm(img: Image.Image) -> list[tuple[float, float, float, float]]:
+    """Lightweight normalized `(x0, y0, x1, y1)` face box detection directly on a PIL image."""
+    try:
+        import cv2
+        from ..analyzer.semantic_intelligence import _detect_faces_and_skin_heads
+
+        rgb = img.convert("RGB")
+        sw, sh = rgb.size
+        if sw < 32 or sh < 32:
+            return []
+        scale = min(1.0, 640.0 / float(max(sw, sh)))
+        nw = max(32, int(round(sw * scale)))
+        nh = max(32, int(round(sh * scale)))
+        arr_rgb = np.asarray(rgb.resize((nw, nh), Image.Resampling.BILINEAR), dtype=np.uint8)
+        bgr = cv2.cvtColor(arr_rgb, cv2.COLOR_RGB2BGR)
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        raw_boxes = _detect_faces_and_skin_heads(bgr, gray)
+        return [
+            (
+                float(fx) / float(nw),
+                float(fy) / float(nh),
+                float(fx + fw) / float(nw),
+                float(fy + fh) / float(nh),
+            )
+            for (fx, fy, fw, fh) in raw_boxes
+        ]
+    except Exception:
+        return []
+
+
 def _fit_focal_cover(
     img: Image.Image,
     target_w: int,
     target_h: int,
     focal_uv: tuple[float, float] = (0.5, 0.5),
     zoom_bias: float = 1.0,
+    face_boxes: Optional[list[tuple[float, float, float, float]]] = None,
 ) -> Image.Image:
-    """Cover-fit `img` into `(target_w, target_h)` biased safely toward `focal_uv` with zero black margins."""
+    """Cover-fit `img` into `(target_w, target_h)` biased safely toward `focal_uv` and protecting `face_boxes` headroom."""
     rgb = img.convert("RGB")
     sw, sh = max(1, rgb.width), max(1, rgb.height)
     scale = max(target_w / float(sw), target_h / float(sh)) * max(1.0, float(zoom_bias))
@@ -68,13 +99,34 @@ def _fit_focal_cover(
     resized = rgb.resize((rw, rh), Image.Resampling.LANCZOS)
 
     fx, fy = float(focal_uv[0]), float(focal_uv[1])
-    # Bias vertical center slightly higher on portrait frames to protect heads/faces
-    if sh > sw and abs(fy - 0.5) < 0.04:
-        fy = 0.38
+    if face_boxes:
+        # Center on combined faces and enforce upper headroom above the highest detected face
+        f_cx = sum(0.5 * (b[0] + b[2]) for b in face_boxes) / len(face_boxes)
+        f_cy = sum(0.5 * (b[1] + b[3]) for b in face_boxes) / len(face_boxes)
+        if abs(fx - 0.5) < 0.08 and abs(fy - 0.5) < 0.08:
+            fx, fy = f_cx, max(0.24, f_cy)
+    elif sh > sw and abs(fy - 0.5) < 0.04:
+        fy = 0.36
+
     cx_px = fx * rw
     cy_px = fy * rh
     x0 = int(round(min(max(0.0, cx_px - target_w * 0.5), max(0.0, float(rw - target_w)))))
     y0 = int(round(min(max(0.0, cy_px - target_h * 0.5), max(0.0, float(rh - target_h)))))
+
+    if face_boxes and rh > target_h:
+        min_fy0 = min(float(b[1]) for b in face_boxes)
+        max_fh = max(float(b[3] - b[1]) for b in face_boxes)
+        # Never slice into top of head (leave >= 25% of face height above highest brow/crown)
+        max_allowed_y0 = max(0, int(round((min_fy0 - 0.25 * max_fh) * rh)))
+        y0 = min(y0, max(0, min(rh - target_h, max_allowed_y0)))
+    if face_boxes and rw > target_w:
+        min_fx0 = min(float(b[0]) for b in face_boxes) * rw
+        max_fx1 = max(float(b[2]) for b in face_boxes) * rw
+        if (max_fx1 - min_fx0) <= target_w * 0.92:
+            x0 = max(x0, int(round(max(0.0, max_fx1 - target_w * 0.96))))
+            x0 = min(x0, int(round(max(0.0, min_fx0 - target_w * 0.04))))
+            x0 = max(0, min(rw - target_w, x0))
+
     return resized.crop((x0, y0, x0 + target_w, y0 + target_h))
 
 
@@ -244,11 +296,16 @@ def build_cinema_effect_assets(
         fy_v = 0.38
 
     companions: list[Image.Image] = load_companions_fn() if load_companions_fn is not None else []
+    primary_faces = _detect_pil_face_boxes_norm(raw_primary)
+    if primary_faces:
+        fx_u = min(0.76, max(0.24, sum(0.5 * (b[0] + b[2]) for b in primary_faces) / len(primary_faces)))
+        min_fy0 = min(b[1] for b in primary_faces)
+        fy_v = min(0.72, max(0.22, min_fy0 + 0.08))
 
     if mode == "anamorphic_lens_breathe":
         bw = int(round(width * 1.14))
         bh = int(round(height * 1.14))
-        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v))
+        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         # Build true 2x vertical-elliptical anamorphic bokeh plane
         sq_w = max(96, int(round(bw * 0.44)))
         anamo_small = sharp.resize((sq_w, bh), Image.Resampling.BILINEAR).filter(
@@ -269,7 +326,7 @@ def build_cinema_effect_assets(
     if mode == "cinema_shutter_whip":
         bw = int(round(width * 1.26))
         bh = int(round(height * 1.26))
-        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v))
+        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         whip_heavy = _horizontal_motion_blur_img(sharp, radius_px=max(8, int(round(44.0 * sf))))
         whip_med = _horizontal_motion_blur_img(sharp, radius_px=max(4, int(round(18.0 * sf))))
         yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
@@ -289,7 +346,7 @@ def build_cinema_effect_assets(
     if mode == "golden_projector_burn":
         bw = int(round(width * 1.12))
         bh = int(round(height * 1.12))
-        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v))
+        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         halation = _extract_highlight_halation_img(
             sharp, threshold=0.72, blur_radius=max(6.0, 20.0 * sf), tint_rgb=(1.18, 0.72, 0.42)
         )
@@ -303,30 +360,61 @@ def build_cinema_effect_assets(
         }
 
     if mode == "widescreen_diptych_story":
-        bar_h = max(0, int(round((height - width / 2.39) * 0.5)))
-        active_h = max(64, height - 2 * bar_h)
-        lw = int(round(width * 0.605 * 1.12))
-        rw = int(round(width * 0.415 * 1.12))
-        lh = int(round(active_h * 1.12))
-        rh = int(round(active_h * 1.12))
-        left_rgb = _fit_focal_cover(raw_primary, lw, lh, focal_uv=(fx_u, fy_v))
-        if companions:
-            right_rgb = _fit_focal_cover(companions[0], rw, rh, focal_uv=(0.5, 0.42))
+        comp_img = companions[0] if companions else None
+        prim_port = raw_primary.height > raw_primary.width
+        comp_port = (comp_img.height > comp_img.width) if comp_img is not None else False
+        comp_faces = _detect_pil_face_boxes_norm(comp_img) if comp_img is not None else []
+
+        if comp_img is not None and prim_port and comp_port:
+            # Twin-Portrait Diptych: Full 16:9 height, balanced 50/50 vertical panels so heads/bodies are never decapitated
+            bar_h = 0
+            active_h = height
+            split_ratio_start, split_ratio_delta = 0.495, 0.010
+            lw = int(round(width * 0.515 * 1.10))
+            rw = int(round(width * 0.515 * 1.10))
+            lh = int(round(active_h * 1.10))
+            rh = int(round(active_h * 1.10))
+            left_rgb = _fit_focal_cover(raw_primary, lw, lh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
+            right_rgb = _fit_focal_cover(comp_img, rw, rh, focal_uv=(0.5, 0.36), face_boxes=comp_faces)
+        elif comp_img is not None and prim_port and not comp_port:
+            # Portrait primary + Landscape companion -> place landscape on wide 60% left, portrait on tall 40% right
+            bar_h = max(0, int(round((height - width / 2.39) * 0.5)))
+            active_h = max(64, height - 2 * bar_h)
+            split_ratio_start, split_ratio_delta = 0.585, 0.020
+            lw = int(round(width * 0.605 * 1.12))
+            rw = int(round(width * 0.415 * 1.12))
+            lh = int(round(active_h * 1.12))
+            rh = int(round(active_h * 1.12))
+            left_rgb = _fit_focal_cover(comp_img, lw, lh, focal_uv=(0.5, 0.38), face_boxes=comp_faces)
+            right_rgb = _fit_focal_cover(raw_primary, rw, rh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         else:
-            right_rgb = _extract_salient_detail_variant(raw_primary, rw, rh, focal_uv=(fx_u, fy_v), variant_idx=0)
+            bar_h = max(0, int(round((height - width / 2.39) * 0.5)))
+            active_h = max(64, height - 2 * bar_h)
+            split_ratio_start, split_ratio_delta = 0.585, 0.020
+            lw = int(round(width * 0.605 * 1.12))
+            rw = int(round(width * 0.415 * 1.12))
+            lh = int(round(active_h * 1.12))
+            rh = int(round(active_h * 1.12))
+            left_rgb = _fit_focal_cover(raw_primary, lw, lh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
+            if comp_img is not None:
+                right_rgb = _fit_focal_cover(comp_img, rw, rh, focal_uv=(0.5, 0.36), face_boxes=comp_faces)
+            else:
+                right_rgb = _extract_salient_detail_variant(raw_primary, rw, rh, focal_uv=(fx_u, fy_v), variant_idx=0)
         return {
             "kind": mode,
             "left_rgb": left_rgb,
             "right_rgb": right_rgb,
             "bar_h": bar_h,
             "active_h": active_h,
+            "split_ratio_start": split_ratio_start,
+            "split_ratio_delta": split_ratio_delta,
             "focal_uv": (fx_u, fy_v),
         }
 
     if mode == "noir_chiaroscuro_sweep":
         bw = int(round(width * 1.12))
         bh = int(round(height * 1.12))
-        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v))
+        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         soft_bloom = _extract_highlight_halation_img(
             sharp, threshold=0.66, blur_radius=max(5.0, 18.0 * sf), tint_rgb=(1.08, 0.98, 0.86)
         )
@@ -340,7 +428,7 @@ def build_cinema_effect_assets(
     if mode == "cinema_iris_vignette_pull":
         bw = int(round(width * 1.15))
         bh = int(round(height * 1.15))
-        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v))
+        sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         # Soft optical lens-barrel surround lifted cleanly above pure black
         blur_raw = sharp.filter(ImageFilter.GaussianBlur(radius=max(6.0, 22.0 * sf)))
         b_arr = np.asarray(blur_raw, dtype=np.float32) * 0.34 + 14.0
@@ -358,12 +446,13 @@ def build_cinema_effect_assets(
     if mode == "quad_cinema_contact_reel":
         pw = int(round(width * 1.08))
         ph = int(round(height * 1.08))
-        panel0 = _fit_focal_cover(raw_primary, pw, ph, focal_uv=(fx_u, fy_v))
+        panel0 = _fit_focal_cover(raw_primary, pw, ph, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
         panels: list[Image.Image] = [panel0]
         comp_idx = 0
         for slot in range(1, 4):
             if comp_idx < len(companions):
-                panels.append(_fit_focal_cover(companions[comp_idx], pw, ph, focal_uv=(0.5, 0.42)))
+                c_faces = _detect_pil_face_boxes_norm(companions[comp_idx])
+                panels.append(_fit_focal_cover(companions[comp_idx], pw, ph, focal_uv=(0.5, 0.36), face_boxes=c_faces))
                 comp_idx += 1
             else:
                 panels.append(_extract_salient_detail_variant(raw_primary, pw, ph, focal_uv=(fx_u, fy_v), variant_idx=slot - 1))
@@ -376,7 +465,7 @@ def build_cinema_effect_assets(
     # telephoto_rack_dolly (1.85:1 flat cinema framing + radial lens bokeh)
     bw = int(round(width * 1.16))
     bh = int(round(height * 1.16))
-    sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v))
+    sharp = _fit_focal_cover(raw_primary, bw, bh, focal_uv=(fx_u, fy_v), face_boxes=primary_faces)
     creamy_blur = sharp.filter(ImageFilter.GaussianBlur(radius=max(4.5, 16.0 * sf)))
     halation = _extract_highlight_halation_img(
         sharp, threshold=0.76, blur_radius=max(4.0, 14.0 * sf), tint_rgb=(1.12, 0.96, 0.78)
@@ -518,8 +607,10 @@ def render_cinema_effect_cpu(
         bar_h = int(assets["bar_h"])
         active_h = int(assets["active_h"])
 
-        # Smooth architectural 60/40 split line glide (58.5% -> 60.5% W) with exact 1:1 panel aspect ratio
-        split_x = width * (0.585 + 0.020 * eased)
+        # Smooth architectural split line glide using assets ratio (60/40 classic or 50/50 twin-portrait)
+        split_s = float(assets.get("split_ratio_start", 0.585))
+        split_d = float(assets.get("split_ratio_delta", 0.020))
+        split_x = width * (split_s + split_d * eased)
         gutter_half = max(2.0, 2.5 * sf)
         xs = np.arange(width, dtype=np.float32)
         oy = (np.arange(active_h, dtype=np.float32) + 0.5) / float(active_h)
@@ -899,7 +990,9 @@ def render_cinema_effect_gpu(
         if kind == "widescreen_diptych_story":
             bar_h = int(assets["bar_h"])
             active_h = int(assets["active_h"])
-            split_x = width * (0.585 + 0.020 * eased)
+            split_s = float(assets.get("split_ratio_start", 0.585))
+            split_d = float(assets.get("split_ratio_delta", 0.020))
+            split_x = width * (split_s + split_d * eased)
             gutter_half = max(2.0, 2.5 * sf)
             xs_row = xx.view(width)
             oy_col = (torch.arange(active_h, device=device, dtype=torch.float32) + 0.5) / float(active_h)

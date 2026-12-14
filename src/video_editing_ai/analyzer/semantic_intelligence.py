@@ -345,23 +345,58 @@ def _get_haar_cascade(xml_name: str) -> Any:
     return None
 
 
+def _dedup_face_boxes(boxes: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+    """Merge heavily overlapping face detections (IoU > 0.35), keeping largest area first."""
+    ordered = sorted(boxes, key=lambda b: b[2] * b[3], reverse=True)
+    kept: list[tuple[int, int, int, int]] = []
+    for bx, by, bw, bh in ordered:
+        b_area = max(1, bw * bh)
+        overlap = False
+        for kx, ky, kw, kh in kept:
+            ix0 = max(bx, kx)
+            iy0 = max(by, ky)
+            ix1 = min(bx + bw, kx + kw)
+            iy1 = min(by + bh, ky + kh)
+            if ix1 > ix0 and iy1 > iy0:
+                inter = (ix1 - ix0) * (iy1 - iy0)
+                if inter / float(min(b_area, max(1, kw * kh))) > 0.35:
+                    overlap = True
+                    break
+        if not overlap:
+            kept.append((bx, by, bw, bh))
+    return kept
+
+
 def _detect_faces_and_skin_heads(bgr: np.ndarray, gray: np.ndarray) -> list[tuple[int, int, int, int]]:
-    """Detect human faces via OpenCV Haar cascades plus skin-tone head-oval fallback."""
+    """Detect human faces via OpenCV frontal + profile Haar cascades plus skin-tone head-oval fallback."""
     h, w = gray.shape[:2]
     boxes: list[tuple[int, int, int, int]] = []
-    min_side = max(32, int(min(h, w) * 0.10))
+    min_side = max(36, int(min(h, w) * 0.08))
 
-    for xml_name in ("haarcascade_frontalface_alt2.xml", "haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+    for xml_name in ("haarcascade_frontalface_alt2.xml", "haarcascade_frontalface_default.xml"):
         clf = _get_haar_cascade(xml_name)
         if clf is not None:
             try:
-                found = clf.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=4, minSize=(min_side, min_side))
+                found = clf.detectMultiScale(gray, scaleFactor=1.10, minNeighbors=4, minSize=(min_side, min_side))
                 for (fx, fy, fw, fh) in found:
                     boxes.append((int(fx), int(fy), int(fw), int(fh)))
             except Exception:
                 pass
         if boxes:
             break
+
+    # Also scan profile / tilted faces (checking flipped image too for left-facing profiles) when < 4 faces
+    if len(boxes) < 4:
+        prof_clf = _get_haar_cascade("haarcascade_profileface.xml")
+        if prof_clf is not None:
+            try:
+                for fx, fy, fw, fh in prof_clf.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=4, minSize=(min_side, min_side)):
+                    boxes.append((int(fx), int(fy), int(fw), int(fh)))
+                gray_flip = cv2.flip(gray, 1)
+                for fx, fy, fw, fh in prof_clf.detectMultiScale(gray_flip, scaleFactor=1.12, minNeighbors=4, minSize=(min_side, min_side)):
+                    boxes.append((int(w - fx - fw), int(fy), int(fw), int(fh)))
+            except Exception:
+                pass
 
     if not boxes:
         # Fallback skin-ellipse portrait head detector (essential when closed/blinking eyes cause Haar frontalface to miss!)
@@ -379,7 +414,7 @@ def _detect_faces_and_skin_heads(bgr: np.ndarray, gray: np.ndarray) -> list[tupl
         contours, _ = cv2.findContours(skin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for cnt in contours:
             area = cv2.contourArea(cnt)
-            if area < (h * w) * 0.020 or area > (h * w) * 0.55:
+            if area < (h * w) * 0.015 or area > (h * w) * 0.55:
                 continue
             rx, ry, rw, rh = cv2.boundingRect(cnt)
             aspect = rh / max(1.0, float(rw))
@@ -387,8 +422,7 @@ def _detect_faces_and_skin_heads(bgr: np.ndarray, gray: np.ndarray) -> list[tupl
             if 0.68 <= aspect <= 1.90 and fill_ratio >= 0.45:
                 boxes.append((int(rx), int(ry), int(rw), int(rh)))
 
-    boxes.sort(key=lambda b: b[2] * b[3], reverse=True)
-    return boxes[:4]
+    return _dedup_face_boxes(boxes)[:4]
 
 
 def _evaluate_eye_open_and_smile(
@@ -398,18 +432,17 @@ def _evaluate_eye_open_and_smile(
 ) -> tuple[float, float]:
     """
     Estimate (eye_open_score, smile_score) in [0.0, 1.0] inside a detected face box.
-    Distinguishes crisp open eyes (dark iris/pupil core + sclera contrast + vertical opening)
-    from closed/blinking eyes (flat skin with thin horizontal eyelid crease).
+    Guards against upper bangs/eyebrows ([0.27..0.47]) and distinguishes crisp open irises/sclera
+    from closed/blinking eyelids or downward gazes.
     """
     h, w = gray.shape[:2]
     fx, fy, fw, fh = face_box
     if fw < 36 or fh < 36:
         return 0.85, 0.25
 
-    # Evaluate left and right inner anatomical eye boxes [0.20..0.47] & [0.53..0.80]
-    # so temple hair / sideburns along outer face edges never pollute eye openness metrics.
-    ey0 = max(0, min(h - 4, int(fy + fh * 0.23)))
-    ey1 = max(ey0 + 4, min(h, int(fy + fh * 0.49)))
+    # Tight anatomical eye band [0.27..0.47] avoids bangs/forehead edges fooling eye contrast
+    ey0 = max(0, min(h - 4, int(fy + fh * 0.27)))
+    ey1 = max(ey0 + 4, min(h, int(fy + fh * 0.47)))
     eye_clf = _get_haar_cascade("haarcascade_eye_tree_eyeglasses.xml") or _get_haar_cascade("haarcascade_eye.xml")
 
     per_eye_scores: list[float] = []
@@ -428,39 +461,43 @@ def _evaluate_eye_open_and_smile(
         gy = np.abs(cv2.Sobel(roi_f, cv2.CV_32F, 0, 1, ksize=3))
         mean_gx = float(np.mean(gx)) + 1e-4
         mean_gy = float(np.mean(gy)) + 1e-4
-        # Open eyes have dark rounded pupils/irises producing strong horizontal (gx) AND vertical (gy) edges,
-        # whereas closed eyelids have only a thin horizontal line (gy >> gx) and weak dark-core contrast.
         hv_balance = min(1.3, mean_gx / mean_gy)
-        dark_iris_frac = float(np.mean(roi_f < max(38.0, p92 - 55.0)))
+        dark_iris_frac = float(np.mean(roi_f < max(38.0, p92 - 58.0)))
+
+        # Require crisp vertical iris opening across middle rows (closed eyes collapse center vertical variance)
+        eh = roi_f.shape[0]
+        mid_band = roi_f[max(0, int(eh * 0.25)) : max(2, int(eh * 0.78)), :]
+        mid_std = float(np.std(mid_band)) if mid_band.size else 0.0
 
         has_cascade_eye = False
-        if eye_clf is not None and contrast_span >= 44.0 and hv_balance >= 0.34:
+        if eye_clf is not None and contrast_span >= 46.0 and hv_balance >= 0.36 and mid_std >= 14.0:
             try:
-                min_eye = max(8, int(fw * 0.09))
+                min_eye = max(10, int(fw * 0.09))
                 det_eyes = eye_clf.detectMultiScale(
                     sub_eye,
-                    scaleFactor=1.10,
-                    minNeighbors=3,
+                    scaleFactor=1.08,
+                    minNeighbors=4,
                     minSize=(min_eye, max(6, int(min_eye * 0.55))),
                 )
                 has_cascade_eye = len(det_eyes) > 0
             except Exception:
                 has_cascade_eye = False
 
-        if contrast_span < 38.0 or hv_balance < 0.28 or dark_iris_frac < 0.015:
+        if contrast_span < 40.0 or hv_balance < 0.32 or dark_iris_frac < 0.02 or mid_std < 13.0:
             # Closed/blinking eyelid signature
-            sub_score = 0.16 + min(0.14, hv_balance * 0.30) + min(0.08, max(0.0, contrast_span - 12.0) / 220.0)
+            sub_score = 0.16 + min(0.14, hv_balance * 0.28) + min(0.10, max(0.0, contrast_span - 12.0) / 200.0)
         else:
             sub_score = (
-                0.42
-                + (0.24 if has_cascade_eye else 0.0)
-                + min(0.22, max(0.0, (contrast_span - 38.0) / 110.0))
+                0.40
+                + (0.25 if has_cascade_eye else 0.0)
+                + min(0.20, max(0.0, (contrast_span - 40.0) / 110.0))
                 + min(0.18, hv_balance * 0.22)
-                + (0.12 if 0.02 <= dark_iris_frac <= 0.42 else 0.0)
+                + (0.12 if 0.025 <= dark_iris_frac <= 0.42 else 0.0)
             )
         per_eye_scores.append(float(np.clip(sub_score, 0.12, 1.0)))
 
-    eye_open_score = round(float(np.mean(per_eye_scores)), 3) if per_eye_scores else 0.75
+    # Use conservative percentile / minimum across detected eyes so one half-closed eye cannot hide behind the other
+    eye_open_score = round(float(min(per_eye_scores)), 3) if per_eye_scores else 0.72
 
     # Lower-face smile band
     my0 = max(0, min(h - 4, int(fy + fh * 0.58)))
@@ -513,14 +550,30 @@ def analyze_human_and_aesthetic_perception(
             return dict(cached)
 
     try:
+        try:
+            import pillow_heif
+
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
+        from PIL import ImageOps
+
         with Image.open(p) as im:
-            rgb = im.convert("RGB")
+            rgb = ImageOps.exif_transpose(im).convert("RGB")
             w_orig, h_orig = rgb.size
-            scale = min(1.0, 640.0 / max(1, max(w_orig, h_orig)))
-            new_w = max(64, int(round(w_orig * scale)))
-            new_h = max(64, int(round(h_orig * scale)))
+            scale_640 = min(1.0, 640.0 / max(1, max(w_orig, h_orig)))
+            new_w = max(64, int(round(w_orig * scale_640)))
+            new_h = max(64, int(round(h_orig * scale_640)))
             rgb_work = rgb.resize((new_w, new_h), Image.Resampling.BILINEAR)
             arr_rgb = np.asarray(rgb_work, dtype=np.uint8)
+
+            scale_face = min(1.0, 1280.0 / max(1, max(w_orig, h_orig)))
+            if scale_face > scale_640 * 1.15:
+                fw_work = max(64, int(round(w_orig * scale_face)))
+                fh_work = max(64, int(round(h_orig * scale_face)))
+                arr_face_rgb = np.asarray(rgb.resize((fw_work, fh_work), Image.Resampling.BILINEAR), dtype=np.uint8)
+            else:
+                arr_face_rgb = arr_rgb
     except Exception:
         zeros_sig = np.zeros(128, dtype=np.float32)
         zeros_sig[0] = 1.0
@@ -565,21 +618,28 @@ def analyze_human_and_aesthetic_perception(
         round(float(np.mean(lab[:, :, 2])), 2),
     )
 
-    # 1. Face, blink & smile perception
-    raw_faces = _detect_faces_and_skin_heads(bgr, gray)
+    # 1. Face, blink & smile perception (on high-res up to 1280px crop for sharp iris/eyelid pixels)
+    bgr_face = cv2.cvtColor(arr_face_rgb, cv2.COLOR_RGB2BGR) if arr_face_rgb is not arr_rgb else bgr
+    gray_face = cv2.cvtColor(bgr_face, cv2.COLOR_BGR2GRAY) if arr_face_rgb is not arr_rgb else gray
+    fh_img, fw_img = gray_face.shape[:2]
+    raw_faces_hi = _detect_faces_and_skin_heads(bgr_face, gray_face)
     norm_faces: list[tuple[float, float, float, float]] = []
+    raw_faces: list[tuple[int, int, int, int]] = []
     eye_scores: list[float] = []
     smile_scores: list[float] = []
-    for (fx, fy, fw, fh) in raw_faces:
-        norm_faces.append(
+    for (fx_hi, fy_hi, fw_hi, fh_hi) in raw_faces_hi:
+        nx0, ny0 = fx_hi / fw_img, fy_hi / fh_img
+        nx1, ny1 = (fx_hi + fw_hi) / fw_img, (fy_hi + fh_hi) / fh_img
+        norm_faces.append((round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)))
+        raw_faces.append(
             (
-                round(fx / w, 4),
-                round(fy / h, 4),
-                round((fx + fw) / w, 4),
-                round((fy + fh) / h, 4),
+                int(round(nx0 * w)),
+                int(round(ny0 * h)),
+                max(4, int(round((nx1 - nx0) * w))),
+                max(4, int(round((ny1 - ny0) * h))),
             )
         )
-        eo, sm = _evaluate_eye_open_and_smile(gray, bgr, (fx, fy, fw, fh))
+        eo, sm = _evaluate_eye_open_and_smile(gray_face, bgr_face, (fx_hi, fy_hi, fw_hi, fh_hi))
         eye_scores.append(eo)
         smile_scores.append(sm)
 

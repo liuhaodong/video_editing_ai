@@ -1114,9 +1114,9 @@ class MotionGraphicsTitleAgent(BaseEditingAgent):
                 )
             colophon_lines = (
                 [
-                    f"{len(paper.chapters)} CHAPTERS · {len(timeline.visual_track)} TIMELINE CUTS",
-                    f"OPTICS · {', '.join(cams[:2])}" if cams else "MULTI-CAM ARCHIVE SELECTION",
-                    f"GRADE · {timeline.settings.width}x{timeline.settings.height} {'BT.2020 HLG' if is_hdr else 'REC.709'}",
+                    f"{len(paper.chapters)} CHAPTERS · FAMILY STORY",
+                    clean_proj_title.upper() if clean_proj_title else "SEASONAL MEMORIES",
+                    "MEMORIES PRESERVED · ARCHIVE EDITION",
                 ]
                 if use_colophon
                 else []
