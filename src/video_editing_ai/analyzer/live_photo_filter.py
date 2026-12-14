@@ -38,7 +38,50 @@ def _base_stem_variants(name_lower: str, stem_lower: str) -> set[str]:
         variants.add(stem_lower[3:])
     if stem_lower.startswith("mvimg_"):
         variants.add(stem_lower[6:])
+    if stem_lower.startswith("img_e") and len(stem_lower) > 5 and stem_lower[5:].isdigit():
+        variants.add(f"img_{stem_lower[5:]}")
     return {v for v in variants if v}
+
+
+def is_superseded_apple_original(
+    media_path: str | Path,
+    sibling_filenames: Optional[Iterable[str]] = None,
+) -> bool:
+    """
+    Return True when an unedited Apple Photos export (e.g. ``IMG_1566.HEIC`` or ``IMG_1566.MOV``)
+    has a corresponding edited ``IMG_E1566.*`` sibling in the same folder so the user's edited
+    version is preferred over the unedited duplicate.
+    """
+    p = Path(media_path)
+    stem_low = p.stem.lower()
+    ext_low = p.suffix.lower()
+    if not stem_low.startswith("img_") or stem_low.startswith("img_e"):
+        return False
+    digits = stem_low[4:]
+    if not digits.isdigit():
+        return False
+
+    if ext_low in LIVE_PHOTO_STILL_EXTENSIONS or ext_low == ".png":
+        compat_exts = LIVE_PHOTO_STILL_EXTENSIONS | {".png"}
+    elif ext_low in LIVE_PHOTO_VIDEO_EXTENSIONS:
+        compat_exts = LIVE_PHOTO_VIDEO_EXTENSIONS
+    else:
+        return False
+
+    if sibling_filenames is None:
+        try:
+            sibs = [child.name for child in p.parent.iterdir() if child.is_file()] if p.parent.exists() else []
+        except OSError:
+            sibs = []
+    else:
+        sibs = list(sibling_filenames)
+
+    target_edited_stem = f"img_e{digits}"
+    for sib_name in sibs:
+        sp = Path(sib_name)
+        if sp.stem.lower() == target_edited_stem and sp.suffix.lower() in compat_exts:
+            return True
+    return False
 
 
 def is_live_photo_video(

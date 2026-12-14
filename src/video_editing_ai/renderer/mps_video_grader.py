@@ -79,19 +79,35 @@ def _compose_portrait_darkroom_gpu(
     vig = _get_vignette_mask_gpu(height, width, device, dtype)
     canvas.mul_(vig)
 
-    # 2. Paint double-beveled warm ivory (#F4EFE6) + charcoal hairline (#24262C) matte & crisp live video
+    # 2. Composite portrait video onto darkroom bokeh backdrop (borderless smooth blend when inner/outer == 0)
     pad_tot = inner_px + outer_px
     frame_w = fg_w + pad_tot * 2
     frame_h = fg_h + pad_tot * 2
     fx0 = max(0, min(width - frame_w, x0))
     fy0 = max(0, min(height - frame_h, y0))
-    ivory = torch.tensor([244.0 / 255.0, 239.0 / 255.0, 230.0 / 255.0], device=device, dtype=dtype).view(1, 3, 1, 1)
-    charcoal = torch.tensor([36.0 / 255.0, 38.0 / 255.0, 44.0 / 255.0], device=device, dtype=dtype).view(1, 3, 1, 1)
-    canvas[:, :, fy0 : fy0 + frame_h, fx0 : fx0 + frame_w] = ivory
-    ix0, iy0 = fx0 + outer_px, fy0 + outer_px
-    canvas[:, :, iy0 : iy0 + fg_h + inner_px * 2, ix0 : ix0 + fg_w + inner_px * 2] = charcoal
-    vx0, vy0 = ix0 + inner_px, iy0 + inner_px
-    canvas[:, :, vy0 : vy0 + fg_h, vx0 : vx0 + fg_w] = fg_bchw
+    if pad_tot > 0:
+        if outer_px > 0:
+            ivory = torch.tensor([244.0 / 255.0, 239.0 / 255.0, 230.0 / 255.0], device=device, dtype=dtype).view(1, 3, 1, 1)
+            canvas[:, :, fy0 : fy0 + frame_h, fx0 : fx0 + frame_w] = ivory
+        if inner_px > 0:
+            charcoal = torch.tensor([36.0 / 255.0, 38.0 / 255.0, 44.0 / 255.0], device=device, dtype=dtype).view(1, 3, 1, 1)
+            ix0, iy0 = fx0 + outer_px, fy0 + outer_px
+            canvas[:, :, iy0 : iy0 + fg_h + inner_px * 2, ix0 : ix0 + fg_w + inner_px * 2] = charcoal
+        vx0, vy0 = fx0 + pad_tot, fy0 + pad_tot
+        canvas[:, :, vy0 : vy0 + fg_h, vx0 : vx0 + fg_w] = fg_bchw
+    else:
+        edge_feather = min(20, max(4, fg_w // 64))
+        if edge_feather > 0 and fg_w > edge_feather * 4:
+            ramp = np.linspace(0.0, np.pi, edge_feather, dtype=np.float32)
+            fade = (0.5 - 0.5 * np.cos(ramp)).astype(np.float32)
+            alpha_np = np.ones((fg_w,), dtype=np.float32)
+            alpha_np[:edge_feather] = fade
+            alpha_np[-edge_feather:] = fade[::-1]
+            alpha_w = torch.from_numpy(alpha_np).to(device=device, dtype=dtype).view(1, 1, 1, fg_w)
+            bg_roi = canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w]
+            canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w] = bg_roi * (1.0 - alpha_w) + fg_bchw * alpha_w
+        else:
+            canvas[:, :, fy0 : fy0 + fg_h, fx0 : fx0 + fg_w] = fg_bchw
     return canvas
 
 
@@ -464,29 +480,24 @@ def render_video_segment_gpu(
     portrait_gpu_geom: Optional[tuple[int, int, int, int, int, int]] = None
     dec_w, dec_h = width, height
     if is_portrait:
-        if has_portrait_editorial_side:
-            fg_h = int(round(height * 0.82)) & ~1
-            y_pos = int(round(height * 0.09))
-            x_center = int(round(width * 0.31))
-        elif has_paired_photo:
-            fg_h = int(round(height * (0.76 if has_doc_card else 0.82))) & ~1
-            y_pos = int(round(height * (0.06 if has_doc_card else 0.09)))
-            x_center = int(round(width * 0.28))
-        else:
-            fg_h = int(round(height * 0.84)) & ~1
-            y_pos = int(round(height * 0.08))
-            x_center = width // 2
-        inner_px = max(2, int(round(3 * (width / 1920.0)))) & ~1
-        outer_px = max(10, int(round(18 * (width / 1920.0)))) & ~1
-        pad_tot = inner_px + outer_px
-        aspect_ratio = (float(src_w) / float(src_h)) if (src_w > 0 and src_h > 0) else (9.0 / 16.0)
-        fg_w = max(2, int(round(fg_h * aspect_ratio)) & ~1)
-        max_fg_w = max(2, (width - pad_tot * 2 - 4) & ~1)
-        if fg_w > max_fg_w:
-            fg_w = max_fg_w
-            fg_h = max(2, int(round(fg_w / max(0.1, aspect_ratio))) & ~1)
-        x0 = max(0, min(width - (fg_w + pad_tot * 2), x_center - (fg_w + pad_tot * 2) // 2))
-        y0 = max(0, min(height - (fg_h + pad_tot * 2), y_pos))
+        from .ffmpeg_composer import compute_portrait_video_geometry
+
+        p_geom = compute_portrait_video_geometry(
+            width=width,
+            height=height,
+            src_w=src_w,
+            src_h=src_h,
+            has_portrait_editorial_side=has_portrait_editorial_side,
+            has_paired_photo=has_paired_photo,
+            has_doc_card=has_doc_card,
+            has_bottom_seg_title=False,
+        )
+        fg_w = p_geom["fg_w"]
+        fg_h = p_geom["fg_h"]
+        x0 = p_geom["x0"]
+        y0 = p_geom["y0"]
+        inner_px = p_geom["inner_px"]
+        outer_px = p_geom["outer_px"]
         dec_w, dec_h = fg_w, fg_h
         portrait_gpu_geom = (x0, y0, inner_px, outer_px, fg_w, fg_h)
         # GPU-native portrait compositing: FFmpeg decodes ONLY the compact foreground stream (5.5x fewer pixels, zero CPU blur/vignette/overlay!)

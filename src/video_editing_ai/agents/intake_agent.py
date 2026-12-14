@@ -14,6 +14,7 @@ from ..analyzer.media_probe import (
     iter_media_files_recursive,
 )
 from ..models.schema import (
+    DEFAULT_IMMERSIVE_PHOTO_MODES,
     VALID_FILM_STOCK_LOOKS,
     VALID_PHOTO_MODES,
     VALID_PHOTO_OVERLAY_FX,
@@ -333,72 +334,9 @@ def generate_intake_questions(
                 "diptych_frame (Recommended) — Side-by-Side Vertical Portrait Diptych Split-Screen",
                 "full_bleed — Full-Screen 16:9 Crop with Classic Ken Burns Pan/Zoom",
             ],
-            default_answer=(
-                "anamorphic_lens_breathe,cinema_shutter_whip,golden_projector_burn,widescreen_diptych_story,"
-                "noir_chiaroscuro_sweep,cinema_iris_vignette_pull,quad_cinema_contact_reel,telephoto_rack_dolly,"
-                "cinema_gate_reveal,kinetic_triptych_reveal,film_strip_sprocket_glide,optical_tilt_shift,"
-                "split_diopter_focus,snapshot_freeze_hud,swiss_monograph_grid,editorial_bookspread,"
-                "analog_projector_slide,film_contact_loupe_3d,coverflow_stage_3d,carousel_ring_3d,"
-                "helix_spiral_3d,depth_cloud_flythrough_3d,photo_wall_swoop_3d,hexagon_mosaic_gallery,"
-                "concentric_iris_mask,diagonal_slice_parallax,gallery_wall_triptych,archival_lightbox_strip,"
-                "darkroom_developer_reveal,prism_glass_refraction,venetian_sunbeam_pan,vintage_postcard_deck,"
-                "accordion_leporello_fold,museum_acrylic_float,passepartout_shadowbox,kinfolk_linen_folio,"
-                "panoramic_frieze_scroll,atelier_layered_duo,leica_frame_finder,parallax_gallery,"
-                "floating_tilt_plate,glassmorphic_pedestal,contact_sheet_zoom,medium_format_slide,"
-                "criterion_atelier_split,triptych_cinematic,polaroid_scrapbook,curator_loupe,diptych_frame"
-            ),
+            default_answer=",".join(DEFAULT_IMMERSIVE_PHOTO_MODES),
             is_multi_select=True,
-            recommended_options=[
-                "anamorphic_lens_breathe",
-                "cinema_shutter_whip",
-                "golden_projector_burn",
-                "widescreen_diptych_story",
-                "noir_chiaroscuro_sweep",
-                "cinema_iris_vignette_pull",
-                "quad_cinema_contact_reel",
-                "telephoto_rack_dolly",
-                "cinema_gate_reveal",
-                "kinetic_triptych_reveal",
-                "film_strip_sprocket_glide",
-                "optical_tilt_shift",
-                "split_diopter_focus",
-                "snapshot_freeze_hud",
-                "swiss_monograph_grid",
-                "editorial_bookspread",
-                "analog_projector_slide",
-                "film_contact_loupe_3d",
-                "coverflow_stage_3d",
-                "carousel_ring_3d",
-                "helix_spiral_3d",
-                "depth_cloud_flythrough_3d",
-                "photo_wall_swoop_3d",
-                "hexagon_mosaic_gallery",
-                "concentric_iris_mask",
-                "diagonal_slice_parallax",
-                "gallery_wall_triptych",
-                "archival_lightbox_strip",
-                "darkroom_developer_reveal",
-                "prism_glass_refraction",
-                "venetian_sunbeam_pan",
-                "vintage_postcard_deck",
-                "accordion_leporello_fold",
-                "museum_acrylic_float",
-                "passepartout_shadowbox",
-                "kinfolk_linen_folio",
-                "panoramic_frieze_scroll",
-                "atelier_layered_duo",
-                "leica_frame_finder",
-                "parallax_gallery",
-                "floating_tilt_plate",
-                "glassmorphic_pedestal",
-                "contact_sheet_zoom",
-                "medium_format_slide",
-                "criterion_atelier_split",
-                "triptych_cinematic",
-                "polaroid_scrapbook",
-                "curator_loupe",
-                "diptych_frame",
-            ],
+            recommended_options=list(DEFAULT_IMMERSIVE_PHOTO_MODES),
             recommendation_rationale=(
                 "Combining these exhibition and optical craft modes lets the Photo Curator & VFX Designer match every photograph's geometry "
                 "(45-degree beveled museum shadow-boxes, Kinfolk linen monographs, continuous gallery friezes, layered orthogonal duos, "
@@ -449,10 +387,16 @@ def generate_intake_questions(
         ),
         InterviewQuestion(
             id="photo_mode",
-            question="5. Primary Anchor Photo Mode (Default fallback when a single mode is used)",
+            question="5. Primary Anchor Photo Mode (Full-screen immersive 16:9 optical mode recommended by default)",
             options=[
-                "passepartout_shadowbox (Recommended) — Museum Cotton-Rag Shadow-Box with 45-Degree Mat Bevel & Recessed Inner Motion",
-                "kinfolk_linen_folio — Kinfolk / Mack Books Asymmetric 58/42 Linen Monograph Spread",
+                "anamorphic_lens_breathe (Recommended) — Full-Screen 2.39:1 Panavision Focus Pull & Subtle Sapphire-Amber Flare",
+                "cinema_gate_reveal — Full-Screen 35mm CinemaScope Curtain Reveal & Lower Letterbox Typography",
+                "telephoto_rack_dolly — Full-Screen 135mm Prime Optical Rack-Focus & Dolly Zoom",
+                "golden_projector_burn — Full-Screen 35mm Film Splice Amber Halation Bloom",
+                "optical_tilt_shift — Full-Screen 4x5 Scheimpflug Optical Focus Plane Sweep",
+                "full_bleed — Full-Screen 16:9 Edge-to-Edge Ken Burns Pan/Zoom",
+                "passepartout_shadowbox — Museum Cotton-Rag Shadow-Box with 45-Degree Mat Bevel (Bordered Opt-In)",
+                "kinfolk_linen_folio — Kinfolk / Mack Books Asymmetric 58/42 Linen Monograph Spread (Bordered Opt-In)",
                 "panoramic_frieze_scroll — Continuous Horizontal Gallery Frieze Scroll",
                 "atelier_layered_duo — Asymmetric Orthogonal Layered Prints with 2D Parallax",
                 "leica_frame_finder — Rangefinder Brightline Corner Framelines",
@@ -468,11 +412,10 @@ def generate_intake_questions(
                 "polaroid_scrapbook — Vintage Instant-Film Polaroid Scrapbook",
                 "cinema_anamorphic — 2.39:1 CinemaScope Widescreen Letterbox",
                 "gallery_frame — Classic Floating Gallery Frame",
-                "full_bleed — Full-Screen 16:9 Ken Burns",
             ],
-            default_answer="parallax_gallery",
+            default_answer="anamorphic_lens_breathe",
             is_multi_select=False,
-            recommended_options=["parallax_gallery"],
+            recommended_options=["anamorphic_lens_breathe"],
             recommendation_rationale=(
                 "Uses calm 2.5D Museum Parallax as the primary anchor while rotating through your multi-selected effects suite."
             ),
@@ -571,57 +514,7 @@ def _resolve_photo_suite_answers(
     default_fx_suite = (
         q_by_id["photo_effects_suite"].recommended_options
         if "photo_effects_suite" in q_by_id
-        else [
-            "anamorphic_lens_breathe",
-            "cinema_shutter_whip",
-            "golden_projector_burn",
-            "widescreen_diptych_story",
-            "noir_chiaroscuro_sweep",
-            "cinema_iris_vignette_pull",
-            "quad_cinema_contact_reel",
-            "telephoto_rack_dolly",
-            "cinema_gate_reveal",
-            "kinetic_triptych_reveal",
-            "film_strip_sprocket_glide",
-            "optical_tilt_shift",
-            "split_diopter_focus",
-            "snapshot_freeze_hud",
-            "swiss_monograph_grid",
-            "editorial_bookspread",
-            "analog_projector_slide",
-            "film_contact_loupe_3d",
-            "coverflow_stage_3d",
-            "carousel_ring_3d",
-            "helix_spiral_3d",
-            "depth_cloud_flythrough_3d",
-            "photo_wall_swoop_3d",
-            "hexagon_mosaic_gallery",
-            "concentric_iris_mask",
-            "diagonal_slice_parallax",
-            "gallery_wall_triptych",
-            "archival_lightbox_strip",
-            "darkroom_developer_reveal",
-            "prism_glass_refraction",
-            "venetian_sunbeam_pan",
-            "vintage_postcard_deck",
-            "accordion_leporello_fold",
-            "museum_acrylic_float",
-            "passepartout_shadowbox",
-            "kinfolk_linen_folio",
-            "panoramic_frieze_scroll",
-            "atelier_layered_duo",
-            "leica_frame_finder",
-            "parallax_gallery",
-            "floating_tilt_plate",
-            "glassmorphic_pedestal",
-            "contact_sheet_zoom",
-            "medium_format_slide",
-            "criterion_atelier_split",
-            "diptych_frame",
-            "triptych_cinematic",
-            "polaroid_scrapbook",
-            "curator_loupe",
-        ]
+        else list(DEFAULT_IMMERSIVE_PHOTO_MODES)
     )
     from ..models.schema import DISABLED_PHOTO_MODE_FALLBACKS, RETIRED_PHOTO_MODE_UPGRADES
 

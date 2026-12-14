@@ -674,6 +674,24 @@ class StoryProducerAgent(BaseEditingAgent):
         else:
             raw_clusters = _partition_selects_spatiotemporal_dp(chron_selects, num_chapters, sem_vecs)
 
+        # Ensure every distinct calendar date in active_selects appears in at least one cluster
+        present_days = {
+            str(item.normalized_timestamp or "")[:10]
+            for cl in raw_clusters
+            for item in cl
+            if len(str(item.normalized_timestamp or "")) >= 10 and str(item.normalized_timestamp or "")[:10] != "1970-01-01"
+        }
+        all_days: dict[str, list[CulledSubClip]] = {}
+        for item in chron_selects:
+            dk = str(item.normalized_timestamp or "")[:10]
+            if len(dk) == 10 and dk != "1970-01-01":
+                all_days.setdefault(dk, []).append(item)
+        for dk, day_items in sorted(all_days.items()):
+            if dk not in present_days and day_items and raw_clusters:
+                top_item = max(day_items, key=lambda s: (s.media_type == "video", s.is_favorite, s.emotion_score, s.aesthetic_score))
+                raw_clusters[-1].append(top_item)
+                present_days.add(dk)
+
         num_chapters = len(raw_clusters)
         if num_chapters == len(chapter_templates):
             chapter_headers = list(chapter_templates)

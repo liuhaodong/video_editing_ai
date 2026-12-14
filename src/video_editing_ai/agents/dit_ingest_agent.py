@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import Any, Optional
 
+from ..analyzer.live_photo_filter import is_live_photo_video, is_superseded_apple_original
 from ..analyzer.media_probe import (
     AUDIO_EXTENSIONS,
     PHOTO_EXTENSIONS,
@@ -83,6 +84,46 @@ def _compute_multicam_clock_offsets(entries: list[DITIngestEntry]) -> dict[str, 
     return offsets
 
 
+def _inherit_dit_dual_camera_gps(
+    entries: list[DITIngestEntry],
+    max_delta_sec: float = 300.0,
+) -> int:
+    """Hydrate missing GPS coordinates on mirrorless/dedicated cameras from nearby geotagged phone shots."""
+    gps_donors: list[tuple[float, DITIngestEntry]] = []
+    for ent in entries:
+        if ent.gps_lat is None or ent.gps_lon is None:
+            continue
+        dt, _ = _parse_iso_dt(ent.normalized_timestamp)
+        if dt is not None and dt.year > 1971:
+            gps_donors.append((dt.timestamp(), ent))
+    if not gps_donors:
+        return 0
+
+    hydrated = 0
+    for ent in entries:
+        if ent.media_type not in ("photo", "video"):
+            continue
+        if ent.gps_lat is not None and ent.gps_lon is not None:
+            continue
+        dt, _ = _parse_iso_dt(ent.normalized_timestamp)
+        if dt is None or dt.year <= 1971:
+            continue
+        t_val = dt.timestamp()
+        best_dt = max_delta_sec + 1.0
+        best_donor: Optional[DITIngestEntry] = None
+        for donor_ts, donor in gps_donors:
+            delta = abs(donor_ts - t_val)
+            if delta < best_dt:
+                best_dt = delta
+                best_donor = donor
+        if best_donor is not None and best_dt <= max_delta_sec:
+            ent.gps_lat = best_donor.gps_lat
+            ent.gps_lon = best_donor.gps_lon
+            ent.gps_alt = best_donor.gps_alt
+            hydrated += 1
+    return hydrated
+
+
 @register_agent
 class DITIngestAgent(BaseEditingAgent):
     """Stage 05 Agent: Recursive media discovery, hash+mtime probe caching, clock-drift sync, and color/LUFS probing."""
@@ -144,16 +185,31 @@ class DITIngestAgent(BaseEditingAgent):
                 disk_cache = {}
 
         files = iter_media_files_recursive(blackboard.media_dir)
-        supported_items: list[tuple[int, Path]] = [
-            (idx, f)
-            for idx, f in enumerate(files, start=1)
-            if f.suffix.lower() in VIDEO_EXTENSIONS
-            or f.suffix.lower() in PHOTO_EXTENSIONS
-            or f.suffix.lower() in AUDIO_EXTENSIONS
-        ]
+        folder_filenames: dict[Path, set[str]] = {}
+        for p in files:
+            folder_filenames.setdefault(p.parent, set()).add(p.name)
 
-        def _ingest_one(item: tuple[int, Path]) -> tuple[int, bool, str, DITIngestEntry]:
+        supported_items: list[tuple[int, Path]] = []
+        skipped_companion_count = 0
+        for f in files:
+            ext = f.suffix.lower()
+            if ext not in VIDEO_EXTENSIONS and ext not in PHOTO_EXTENSIONS and ext not in AUDIO_EXTENSIONS:
+                continue
+            sibs = folder_filenames.get(f.parent)
+            if ext in VIDEO_EXTENSIONS and is_live_photo_video(f, sibling_filenames=sibs):
+                skipped_companion_count += 1
+                continue
+            if (ext in PHOTO_EXTENSIONS or ext in VIDEO_EXTENSIONS) and is_superseded_apple_original(
+                f, sibling_filenames=sibs
+            ):
+                skipped_companion_count += 1
+                continue
+            supported_items.append((len(supported_items) + 1, f))
+
+        def _ingest_one(item: tuple[int, Path]) -> Optional[tuple[int, bool, str, DITIngestEntry]]:
             idx, f = item
+            if not f.is_file():
+                return None
             ext = f.suffix.lower()
             resolved_str = str(f.resolve())
             cloud_item = cloud_by_path.get(resolved_str) or cloud_by_name.get(f.name.lower())
@@ -170,7 +226,10 @@ class DITIngestAgent(BaseEditingAgent):
             is_fav = bool((cloud_item and cloud_item.is_favorite) or sidecar_meta.get("is_favorite"))
             cloud_sig = f"{cloud_ctime or ''}|{cloud_cam or ''}|{cloud_lat or ''}|{cloud_lon or ''}|{cloud_alt or ''}|{int(is_fav)}"
 
-            size_b, mtime_ns, f_hash = compute_file_fingerprint(f)
+            try:
+                size_b, mtime_ns, f_hash = compute_file_fingerprint(f)
+            except FileNotFoundError:
+                return None
             cache_key = f"v4|{resolved_str}|{size_b}|{mtime_ns}|{f_hash}|{cloud_sig}"
 
             cached_payload = disk_cache.get(cache_key)
@@ -321,10 +380,11 @@ class DITIngestAgent(BaseEditingAgent):
         if supported_items:
             workers = max(1, min(get_io_worker_count(8), len(supported_items)))
             if workers == 1:
-                results = [_ingest_one(item) for item in supported_items]
+                raw_results = [_ingest_one(item) for item in supported_items]
             else:
                 with ThreadPoolExecutor(max_workers=workers) as pool:
-                    results = list(pool.map(_ingest_one, supported_items))
+                    raw_results = list(pool.map(_ingest_one, supported_items))
+            results = [r for r in raw_results if r is not None]
             results.sort(key=lambda row: row[0])
             for _, is_hit, cache_key, ent in results:
                 entries.append(ent)
@@ -343,6 +403,8 @@ class DITIngestAgent(BaseEditingAgent):
             if dt is not None:
                 norm_dt = dt + timedelta(seconds=offset_s)
                 ent.normalized_timestamp = norm_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        gps_hydrated = _inherit_dit_dual_camera_gps(entries, max_delta_sec=300.0)
 
         try:
             cache_file.write_text(json.dumps(disk_cache, indent=2, ensure_ascii=False), encoding="utf-8")

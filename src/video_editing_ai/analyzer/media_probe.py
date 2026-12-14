@@ -41,7 +41,7 @@ def find_decodable_audio_stream_pos(media_path: Path) -> Optional[int]:
 
 
 from ..hardware import get_hardware_profile, get_io_worker_count
-from .live_photo_filter import is_live_photo_video
+from .live_photo_filter import is_live_photo_video, is_superseded_apple_original
 from ..models.schema import (
     AudioAsset,
     DITIngestEntry,
@@ -122,6 +122,7 @@ def probe_video_file(video_path: Path) -> dict:
             "color_trc": "bt709",
             "color_space": "bt709",
             "pix_fmt": "yuv420p",
+            "rotation": 0,
             "has_audio": False,
             "audio_stream_pos": None,
             "creation_time": None,
@@ -200,6 +201,7 @@ def probe_video_file(video_path: Path) -> dict:
         "duration": round(duration, 3),
         "width": width,
         "height": height,
+        "rotation": int(rotation),
         "fps": fps,
         "codec": codec,
         "color_primaries": color_primaries,
@@ -885,6 +887,10 @@ def build_initial_catalog(
         if ext not in VIDEO_EXTENSIONS and ext not in PHOTO_EXTENSIONS and ext not in AUDIO_EXTENSIONS:
             return None
         if ext in VIDEO_EXTENSIONS and is_live_photo_video(f, sibling_filenames=folder_filenames.get(f.parent)):
+            return None
+        if (ext in PHOTO_EXTENSIONS or ext in VIDEO_EXTENSIONS) and is_superseded_apple_original(
+            f, sibling_filenames=folder_filenames.get(f.parent)
+        ):
             return None
 
         resolved_str = str(f.resolve())

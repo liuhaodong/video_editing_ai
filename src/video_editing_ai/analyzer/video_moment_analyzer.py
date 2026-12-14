@@ -210,6 +210,7 @@ def analyze_video_temporal_telemetry(
 
     mag_means = np.zeros(n_steps, dtype=np.float32)
     flow_speed_4k_curve = np.zeros(n_steps, dtype=np.float32)
+    action_energy_curve = np.full(n_steps, 0.25, dtype=np.float32)
 
     if len(frames) >= 2:
         use_ocl = configure_opencv_amd_opencl() and (threading.current_thread() is threading.main_thread())
@@ -235,6 +236,8 @@ def analyze_video_temporal_telemetry(
 
         coherence = np.ones(n_steps, dtype=np.float32)
         frame_diffs = np.zeros(n_steps, dtype=np.float32)
+        resid_p95 = np.zeros(n_steps, dtype=np.float32)
+        vec_mags = np.zeros(n_steps, dtype=np.float32)
 
         # Grid coordinates centered at (0, 0) for radial zoom/walk-forward divergence
         yy, xx = np.mgrid[0:90, 0:160].astype(np.float32)
@@ -286,7 +289,10 @@ def analyze_video_temporal_telemetry(
             pix_mag = np.hypot(u, v)
             mean_mag = float(np.mean(pix_mag))
             vec_mag = math.hypot(u_mean, v_mean)
+            pix_resid = np.hypot(u - u_mean, v - v_mean)
             mag_means[i] = mean_mag
+            vec_mags[i] = vec_mag
+            resid_p95[i] = float(np.percentile(pix_resid, 95))
             coherence[i] = float(vec_mag / (mean_mag + 0.35))
             div_curve[i] = float(np.mean((u - u_mean) * rx + (v - v_mean) * ry))
             frame_diffs[i] = float(np.mean(np.abs(frames[i].astype(np.float32) - frames[i - 1].astype(np.float32))))
@@ -294,6 +300,8 @@ def analyze_video_temporal_telemetry(
         vx_curve[0] = vx_curve[1]
         vy_curve[0] = vy_curve[1]
         mag_means[0] = mag_means[1]
+        vec_mags[0] = vec_mags[1]
+        resid_p95[0] = resid_p95[1]
         frame_diffs[0] = frame_diffs[1]
 
         # Frame-to-frame velocity jerk ||v_t - v_{t-1}|| detects erratic handshake & camera-drop
@@ -304,22 +312,32 @@ def analyze_video_temporal_telemetry(
 
         for i in range(n_steps):
             m_val = float(mag_means[i])
+            v_val = float(vec_mags[i])
+            r_p95 = float(resid_p95[i])
             j_val = float(jerk[i])
             s_val = float(sharpness_curve[i])
             f_diff = float(frame_diffs[i])
             coh = float(coherence[i])
 
-            # Smooth tripod/gimbal pans have low jerk (< 2.8), high coherence (> 0.60), and crisp edges.
-            # Violent whip-pans, camera drops, dizzying fast sweeps (> ~120 px/s @ 4K), or blurred motion
-            # exhibit high optical-flow velocity, high jerk, large frame_diff, or dropped Laplacian contrast.
+            # Distinguish whole-frame camera shake/whip-pans from steady-camera foreground action bursts
+            # (e.g., jumping dolphins splashing water or live stage performers while camera holds steady).
+            is_steady_cam_action = v_val < 3.5 and j_val < 2.2
             whip_pen = max(0.0, (m_val - 9.0) / 9.5) + max(0.0, (f_diff - 24.0) / 28.0)
             dizzy_pan_pen = max(0.0, (m_val - 1.45) / 5.2)
             jerk_pen = max(0.0, (j_val - 2.1) / 4.8)
             incoh_pen = max(0.0, (0.55 - coh) * 0.85) if (m_val > 2.2 or f_diff > 18.0) else 0.0
+            if is_steady_cam_action and r_p95 > 1.8:
+                whip_pen *= 0.25
+                incoh_pen *= 0.25
+                dizzy_pan_pen *= 0.45
             blur_pen = max(0.0, (0.52 - s_val) * 1.45)
             stab = 1.0 - min(0.95, 0.45 * jerk_pen + 0.42 * whip_pen + 0.38 * dizzy_pan_pen + incoh_pen + blur_pen)
             stability_curve[i] = round(float(np.clip(stab, 0.05, 1.0)), 3)
             flow_speed_4k_curve[i] = round(float(m_val * (3840.0 / 160.0) / step_sec), 1)
+            act_e = min(1.0, (r_p95 / 9.0) * 0.65 + (f_diff / 28.0) * 0.35)
+            if not is_steady_cam_action:
+                act_e *= max(0.35, 1.0 - max(0.0, (j_val - 2.2) / 5.0))
+            action_energy_curve[i] = round(float(np.clip(act_e, 0.05, 1.0)), 3)
 
     prosody_curve = _decode_prosody_excitement_curve(video_path, n_steps=n_steps, step_sec=step_sec)
 
@@ -371,9 +389,10 @@ def analyze_video_temporal_telemetry(
         cam_motion = "walk_forward"
 
     salience_curve = (
-        0.36 * stability_curve
-        + 0.32 * sharpness_curve
-        + 0.32 * prosody_curve
+        0.28 * stability_curve
+        + 0.22 * sharpness_curve
+        + 0.26 * prosody_curve
+        + 0.24 * action_energy_curve
     ).astype(np.float32)
 
     doc = {
@@ -388,6 +407,7 @@ def analyze_video_temporal_telemetry(
         "flow_speed_4k_curve": [round(float(x), 1) for x in flow_speed_4k_curve],
         "sharpness_curve": [round(float(x), 3) for x in sharpness_curve],
         "prosody_curve": [round(float(x), 3) for x in prosody_curve],
+        "action_energy_curve": [round(float(x), 3) for x in action_energy_curve],
         "salience_curve": [round(float(x), 3) for x in salience_curve],
     }
     if cache_file is not None:
@@ -396,6 +416,17 @@ def analyze_video_temporal_telemetry(
         except Exception:
             pass
     return doc
+
+
+def _window_action_energy(telemetry: dict[str, Any], in_tc: float, out_tc: float) -> float:
+    """Return peak/mean localized foreground action energy inside [in_tc, out_tc]."""
+    step = float(telemetry.get("step_sec") or 0.25)
+    act = telemetry.get("action_energy_curve") or [0.25]
+    n = len(act)
+    i0 = max(0, min(n - 1, int(math.floor(in_tc / step))))
+    i1 = max(i0 + 1, min(n, int(math.ceil(out_tc / step))))
+    sub = act[i0:i1] or [0.25]
+    return round(float(0.6 * np.max(sub) + 0.4 * np.mean(sub)), 3)
 
 
 def _window_stats(
@@ -562,6 +593,7 @@ def extract_candidate_video_moments(
             u_hi = max(u_hi, g_out)
 
         m_stab, m_pros, m_sal, peak_tc = _window_stats(telemetry, g_in, g_out)
+        m_act = _window_action_energy(telemetry, g_in, g_out)
         occupied_spans.append((max(0.0, g_in - 0.35), min(vid.duration, g_out + 0.35)))
         moments.append(
             {
@@ -575,6 +607,7 @@ def extract_candidate_video_moments(
                 "dialogues": grp,
                 "stability_score": m_stab,
                 "prosody_excitement_score": m_pros,
+                "action_energy_score": m_act,
                 "salience_score": m_sal,
                 "action_peak_tc": peak_tc,
             }
@@ -600,11 +633,20 @@ def extract_candidate_video_moments(
 
         broll_candidates: list[dict[str, Any]] = []
         for sp_s, sp_e in free_spans:
-            # Allow splitting a very long pure B-roll span (>= 11.0s) into up to 2 distinct highlights
-            sub_intervals = [(sp_s, sp_e)]
-            if not moments and (sp_e - sp_s) >= 11.0:
+            # Split longer event/performance spans into up to 4 temporal windows so distinct show highlights surface
+            span_len = sp_e - sp_s
+            if not moments and span_len >= 24.0:
+                n_bins = min(4, max(2, int(span_len // 22.0)))
+                step_sp = span_len / float(n_bins)
+                sub_intervals = [
+                    (round(sp_s + b_i * step_sp, 2), round(sp_s + (b_i + 1) * step_sp, 2))
+                    for b_i in range(n_bins)
+                ]
+            elif not moments and span_len >= 11.0:
                 mid = round(0.5 * (sp_s + sp_e), 2)
                 sub_intervals = [(sp_s, mid), (mid, sp_e)]
+            else:
+                sub_intervals = [(sp_s, sp_e)]
 
             for sub_s, sub_e in sub_intervals:
                 picked = _best_broll_window_in_span(telemetry, sub_s, sub_e, golden_cap=golden_cap)
@@ -614,11 +656,12 @@ def extract_candidate_video_moments(
                 if moments and b_stab < 0.50:
                     continue
                 _, b_pros, b_sal, _ = _window_stats(telemetry, b_in, b_out)
-                # Recommend gentle slow-motion damping if the calmest available span still pans swiftly
+                b_act = _window_action_energy(telemetry, b_in, b_out)
+                # Recommend gentle slow-motion damping if a non-musical clip still pans swiftly
                 step_t = float(telemetry.get("step_sec") or 0.25)
                 f_curve = telemetry.get("flow_speed_4k_curve") or []
                 rec_speed = 1.0
-                if f_curve:
+                if f_curve and not bool(getattr(vid, "has_diegetic_music", False)):
                     fi0 = max(0, min(len(f_curve) - 1, int(math.floor(b_in / step_t))))
                     fi1 = max(fi0 + 1, min(len(f_curve), int(math.ceil(b_out / step_t))))
                     win_flow = float(np.median(f_curve[fi0:fi1]))
@@ -638,6 +681,7 @@ def extract_candidate_video_moments(
                         "dialogues": [],
                         "stability_score": b_stab,
                         "prosody_excitement_score": b_pros,
+                        "action_energy_score": b_act,
                         "salience_score": b_sal,
                         "action_peak_tc": b_peak,
                         "recommended_speed": rec_speed,
@@ -645,7 +689,7 @@ def extract_candidate_video_moments(
                 )
 
         broll_candidates.sort(key=lambda m: m["salience_score"], reverse=True)
-        max_brolls = 2 if moments else 2
+        max_brolls = 4 if vid.duration >= 45.0 else (3 if vid.duration >= 24.0 else 2)
         chosen_brolls = sorted(broll_candidates[:max_brolls], key=lambda m: m["in_tc"])
         moments.extend(chosen_brolls)
 

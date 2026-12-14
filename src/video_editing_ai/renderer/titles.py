@@ -143,8 +143,8 @@ THEME_SPECS: dict[str, dict[str, Any]] = {
         "accent_hex": "#F4F7FA",
         "title_rgb": (252, 253, 255),
         "sub_rgb": (220, 228, 236),
-        "card_fill": (8, 10, 14, 96),
-        "glass_tint": (8, 10, 14, 92),
+        "card_fill": (8, 10, 14, 148),
+        "glass_tint": (8, 10, 14, 148),
         "border_rgba": (255, 255, 255, 0),
         "stencil_matte": (36, 42, 50, 224),
         "glass_default": False,
@@ -208,6 +208,36 @@ def _contains_cjk(text: str) -> bool:
     return False
 
 
+def _font_has_glyphs(
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    chars: list[str],
+) -> bool:
+    """Return True when every non-whitespace glyph in `chars` renders a real bitmap (not missing/.notdef)."""
+    if not chars:
+        return True
+    try:
+        nd1 = bytes(font.getmask("\uFFFE"))
+        nd2 = bytes(font.getmask("\uE899"))
+    except Exception:
+        nd1, nd2 = b"", b""
+    for ch in chars:
+        if ch.isspace():
+            continue
+        try:
+            mask = font.getmask(ch)
+        except Exception:
+            return False
+        if mask.size[0] == 0:
+            return False
+        try:
+            mb = bytes(mask)
+        except Exception:
+            mb = b""
+        if (nd1 and mb == nd1) or (nd2 and mb == nd2):
+            return False
+    return True
+
+
 @lru_cache(maxsize=256)
 def _load_font_tier(
     size: int,
@@ -222,10 +252,11 @@ def _load_font_tier(
     if tier == "cjk" or (has_cjk and tier in ("sans", "serif", "mono")):
         if tier == "serif":
             candidates = [
+                "/System/Library/Fonts/ヒラギノ明朝 ProN.ttc",
                 "/System/Library/Fonts/Supplemental/Songti.ttc",
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
                 "/System/Library/Fonts/PingFang.ttc",
                 "/System/Library/Fonts/STHeiti Medium.ttc",
-                "/System/Library/Fonts/Hiragino Sans GB.ttc",
                 "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
                 "C:/Windows/Fonts/yumindb.ttf" if bold else "C:/Windows/Fonts/yumin.ttf",
                 "C:/Windows/Fonts/BIZ-UDMinchoM.ttc",
@@ -239,6 +270,7 @@ def _load_font_tier(
             candidates = [
                 "/System/Library/Fonts/PingFang.ttc",
                 "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc" if bold else "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
                 "/System/Library/Fonts/STHeiti Medium.ttc",
                 "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
                 "C:/Windows/Fonts/msyhbd.ttc" if bold else "C:/Windows/Fonts/msyh.ttc",
@@ -312,12 +344,21 @@ def _load_font_tier(
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             ]
 
+    cjk_req = list(dict.fromkeys(ch for ch in (text or "") if ord(ch) > 0x2E7F and not ch.isspace())) if has_cjk else []
+    fallback_font = None
     for path in candidates:
         if os.path.exists(path):
             try:
-                return ImageFont.truetype(path, px)
+                f_cand = ImageFont.truetype(path, px)
+                if fallback_font is None:
+                    fallback_font = f_cand
+                if cjk_req and not _font_has_glyphs(f_cand, cjk_req):
+                    continue
+                return f_cand
             except Exception:
                 continue
+    if fallback_font is not None:
+        return fallback_font
     return _load_font(px, bold=bold, serif=(tier == "serif"), text=text) if tier != "cjk" else ImageFont.load_default()
 
 
@@ -330,10 +371,11 @@ def _load_font(
     has_cjk = _contains_cjk(text)
     if serif:
         cjk_serif = [
+            "/System/Library/Fonts/ヒラギノ明朝 ProN.ttc",
             "/System/Library/Fonts/Supplemental/Songti.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/PingFang.ttc",
             "/System/Library/Fonts/STHeiti Medium.ttc",
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             "C:/Windows/Fonts/msyhbd.ttc" if bold else "C:/Windows/Fonts/msyh.ttc",
         ]
@@ -370,12 +412,21 @@ def _load_font(
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]
         candidates = (cjk_sans + latin_sans) if has_cjk else latin_sans
+    cjk_req = list(dict.fromkeys(ch for ch in (text or "") if ord(ch) > 0x2E7F and not ch.isspace())) if has_cjk else []
+    fallback_font = None
     for path in candidates:
         if os.path.exists(path):
             try:
-                return ImageFont.truetype(path, max(10, size))
+                f_cand = ImageFont.truetype(path, max(10, size))
+                if fallback_font is None:
+                    fallback_font = f_cand
+                if cjk_req and not _font_has_glyphs(f_cand, cjk_req):
+                    continue
+                return f_cand
             except Exception:
                 continue
+    if fallback_font is not None:
+        return fallback_font
     return ImageFont.load_default()
 
 
@@ -507,7 +558,7 @@ def measure_tracked_text(
     text = _sanitize_display_text(text)
     if not text:
         return (0, 0)
-    fallback = cjk_font or _load_font_tier(_resolve_font_size(font), tier="cjk", bold=True)
+    fallback = cjk_font or _load_font_tier(_resolve_font_size(font), tier="cjk", bold=True, text=text)
     has_cjk = any(_is_cjk_codepoint(ord(ch)) for ch in text)
     if abs(letter_spacing_px) < 0.05 and not has_cjk:
         bb = draw.textbbox((0, 0), text, font=font)
@@ -562,7 +613,7 @@ def _draw_tracked_on_draw(
     if not text:
         return 0
     x, y = float(xy[0]), float(xy[1])
-    fallback = cjk_font or _load_font_tier(_resolve_font_size(font), tier="cjk", bold=True)
+    fallback = cjk_font or _load_font_tier(_resolve_font_size(font), tier="cjk", bold=True, text=text)
     fg_fill = clamp_rgba_for_hdr(fill, hdr_safe=hdr_safe)
     alpha_ratio = float(fg_fill[3]) / 255.0
     # Single tight cinema shadow (2px at 4K) avoids muddy double-shadow halos around serif strokes
@@ -1181,9 +1232,16 @@ def render_title_frame(
             cy = int(round(height * 0.465))
             title_pt = 66 if len(item.text) <= 14 else 54
         elif is_closing:
-            veil_a = min(108, HDR_MAX_SHADOW_ALPHA) if use_hdr_safe else 108
-            veil_a = int(round(veil_a * master_alpha))
-            img = Image.alpha_composite(img, Image.new("RGBA", (width, height), (10, 12, 16, veil_a)))
+            veil_cap = min(152, HDR_MAX_SHADOW_ALPHA) if use_hdr_safe else 178
+            yy_g, xx_g = np.mgrid[0:height, 0:width]
+            nx = (xx_g - (width * 0.5)) / max(1.0, width * 0.5)
+            ny = (yy_g - (height * 0.47)) / max(1.0, height * 0.5)
+            dist2 = (nx * nx * 0.72) + (ny * ny * 1.18)
+            rad_alpha = np.clip(92.0 + 96.0 * np.exp(-dist2 * 1.65) + 52.0 * np.clip(dist2 - 0.42, 0.0, 1.4), 0.0, float(veil_cap))
+            rad_alpha = np.clip(rad_alpha * master_alpha, 0.0, float(veil_cap)).astype(np.uint8)
+            scrim_img = Image.new("RGBA", (width, height), (8, 10, 14, 255))
+            scrim_img.putalpha(Image.fromarray(rad_alpha, mode="L"))
+            img = Image.alpha_composite(img, scrim_img)
             cy = int(round(height * (0.42 if item.style == "credits_colophon_card" else 0.50)))
             title_pt = 48 if item.style == "closing_card" else 42
         else:
@@ -1232,7 +1290,7 @@ def render_title_frame(
         tw, th = measure_tracked_text(draw, item.text, f_title, letter_spacing_px=hero_track, cjk_font=f_title)
         base_ty = cy - int(round((24 if sub_text else 10) * s))
         clip_h = max(th + int(round(34 * s)), int(round(title_pt * 1.65 * s)))
-        if is_hero_opening:
+        if is_hero_opening or is_closing:
             # Feathered dark ambient backing behind hero title strokes so highlights never wash out legibility
             halo = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             draw_tracked_text(
@@ -1240,7 +1298,7 @@ def render_title_frame(
                 (cx - tw // 2, base_ty + max(1, int(round(2 * s)))),
                 item.text,
                 font=f_title,
-                fill=(0, 0, 0, int(round(135 * master_alpha * title_alpha_e))),
+                fill=(0, 0, 0, int(round((135 if is_hero_opening else 155) * master_alpha * title_alpha_e))),
                 letter_spacing_px=hero_track,
                 shadow=False,
                 scale=s,
@@ -1257,7 +1315,7 @@ def render_title_frame(
             font=f_title,
             fill=title_fill,
             letter_spacing_px=hero_track,
-            shadow=not is_hero_opening,
+            shadow=not (is_hero_opening or is_closing),
             scale=s,
             hdr_safe=use_hdr_safe,
             cjk_font=f_title,
@@ -1268,6 +1326,23 @@ def render_title_frame(
         if sub_text:
             sub_track = (4.5 if (is_hero_opening and _contains_cjk(sub_text)) else 1.0) * s
             sw, _ = measure_tracked_text(draw, sub_text, f_sub, letter_spacing_px=sub_track, cjk_font=f_sub)
+            if is_closing:
+                sub_halo = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                draw_tracked_text(
+                    sub_halo,
+                    (cx - sw // 2, cur_y + max(1, int(round(1.5 * s)))),
+                    sub_text,
+                    font=f_sub,
+                    fill=(0, 0, 0, int(round(150 * master_alpha * sub_e))),
+                    letter_spacing_px=sub_track,
+                    shadow=False,
+                    scale=s,
+                    hdr_safe=use_hdr_safe,
+                    cjk_font=f_sub,
+                )
+                sub_halo = sub_halo.filter(ImageFilter.GaussianBlur(radius=max(1.8, 3.8 * s)))
+                img = Image.alpha_composite(img, sub_halo)
+                draw = ImageDraw.Draw(img)
             draw_tracked_text(
                 img,
                 (cx - sw // 2, cur_y),
@@ -1287,27 +1362,49 @@ def render_title_frame(
                 "DIRECTED & ASSEMBLED BY AUTONOMOUS POST STUDIO",
                 "4K 10-BIT HLG REC.2020 · FCPXML 1.11",
             ]
-            f_col = _load_font_tier(int(round(15 * s)), tier="mono", bold=False)
+            f_col = _load_font_tier(int(round(16 * s)), tier="sans" if _contains_cjk(" ".join(lines_c)) else "mono", bold=False, text=" ".join(lines_c))
             draw.line(
                 [(cx - int(round(160 * s * rule_e)), cur_y + int(round(4 * s))), (cx + int(round(160 * s * rule_e)), cur_y + int(round(4 * s)))],
-                fill=_scale_rgba_alpha((*title_rgb, 75), master_alpha),
+                fill=_scale_rgba_alpha((*title_rgb, 95), master_alpha),
                 width=1,
             )
             cur_y += int(round(18 * s))
+            col_halo = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            col_y_tmp = cur_y
             for idx_c, c_ln in enumerate(lines_c[:5]):
                 line_e = _smoothstep(max(0.0, min(1.0, (e_span - 0.10 * idx_c) / 0.65)))
-                cw_ln, _ = measure_tracked_text(draw, c_ln, f_col, letter_spacing_px=1.2 * s)
+                cw_ln, _ = measure_tracked_text(draw, c_ln, f_col, letter_spacing_px=1.2 * s, cjk_font=f_col)
+                draw_tracked_text(
+                    col_halo,
+                    (cx - cw_ln // 2, col_y_tmp + max(1, int(round(1.5 * s)))),
+                    c_ln,
+                    font=f_col,
+                    fill=(0, 0, 0, int(round(150 * line_e * exit_alpha))),
+                    letter_spacing_px=1.2 * s,
+                    shadow=False,
+                    scale=s,
+                    hdr_safe=use_hdr_safe,
+                    cjk_font=f_col,
+                )
+                col_y_tmp += int(round(26 * s))
+            col_halo = col_halo.filter(ImageFilter.GaussianBlur(radius=max(1.5, 3.2 * s)))
+            img = Image.alpha_composite(img, col_halo)
+            draw = ImageDraw.Draw(img)
+            for idx_c, c_ln in enumerate(lines_c[:5]):
+                line_e = _smoothstep(max(0.0, min(1.0, (e_span - 0.10 * idx_c) / 0.65)))
+                cw_ln, _ = measure_tracked_text(draw, c_ln, f_col, letter_spacing_px=1.2 * s, cjk_font=f_col)
                 draw_tracked_text(
                     img,
                     (cx - cw_ln // 2, cur_y),
                     c_ln,
                     font=f_col,
-                    fill=_scale_rgba_alpha((*sub_rgb, 220), line_e * exit_alpha),
+                    fill=_scale_rgba_alpha((*sub_rgb, 242), line_e * exit_alpha),
                     letter_spacing_px=1.2 * s,
                     scale=s,
                     hdr_safe=use_hdr_safe,
+                    cjk_font=f_col,
                 )
-                cur_y += int(round(24 * s))
+                cur_y += int(round(26 * s))
 
     # ------------------------------------------------------------------
     # Archetype 3: Asymmetric Magazine Chapter Plate with Roman Numeral Watermark

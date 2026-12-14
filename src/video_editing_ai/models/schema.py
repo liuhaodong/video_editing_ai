@@ -98,6 +98,23 @@ VALID_PHOTO_SURFACE_PALETTES: tuple[str, ...] = (
     "obsidian_slate",
 )
 
+DEFAULT_IMMERSIVE_PHOTO_MODES: tuple[str, ...] = (
+    "anamorphic_lens_breathe",
+    "cinema_gate_reveal",
+    "telephoto_rack_dolly",
+    "golden_projector_burn",
+    "optical_tilt_shift",
+    "cinema_iris_vignette_pull",
+    "noir_chiaroscuro_sweep",
+    "cinema_shutter_whip",
+    "venetian_sunbeam_pan",
+    "prism_glass_refraction",
+    "widescreen_diptych_story",
+    "diptych_frame",
+    "full_bleed",
+)
+
+
 VALID_PHOTO_MODES: tuple[str, ...] = (
     "gallery_frame",
     "parallax_gallery",
@@ -586,61 +603,25 @@ class CreativeBrief(BaseModel):
     ] = Field(default="keep_full_sentences_with_broll_cutaways")
     bilingual_overlay_captions: bool = Field(default=True)
     photo_mode: PhotoModeType = Field(
-        default="parallax_gallery"
+        default="anamorphic_lens_breathe"
     )
     enabled_photo_modes: list[PhotoModeType] = Field(
         default_factory=lambda: [
             "anamorphic_lens_breathe",
-            "cinema_shutter_whip",
-            "golden_projector_burn",
-            "widescreen_diptych_story",
-            "noir_chiaroscuro_sweep",
-            "cinema_iris_vignette_pull",
-            "quad_cinema_contact_reel",
-            "telephoto_rack_dolly",
             "cinema_gate_reveal",
-            "kinetic_triptych_reveal",
-            "film_strip_sprocket_glide",
+            "telephoto_rack_dolly",
+            "golden_projector_burn",
             "optical_tilt_shift",
-            "split_diopter_focus",
-            "snapshot_freeze_hud",
-            "swiss_monograph_grid",
-            "editorial_bookspread",
-            "analog_projector_slide",
-            "film_contact_loupe_3d",
-            "coverflow_stage_3d",
-            "carousel_ring_3d",
-            "helix_spiral_3d",
-            "depth_cloud_flythrough_3d",
-            "photo_wall_swoop_3d",
-            "hexagon_mosaic_gallery",
-            "concentric_iris_mask",
-            "diagonal_slice_parallax",
-            "gallery_wall_triptych",
-            "archival_lightbox_strip",
-            "darkroom_developer_reveal",
-            "prism_glass_refraction",
+            "cinema_iris_vignette_pull",
+            "noir_chiaroscuro_sweep",
+            "cinema_shutter_whip",
             "venetian_sunbeam_pan",
-            "vintage_postcard_deck",
-            "accordion_leporello_fold",
-            "museum_acrylic_float",
-            "passepartout_shadowbox",
-            "kinfolk_linen_folio",
-            "panoramic_frieze_scroll",
-            "atelier_layered_duo",
-            "leica_frame_finder",
-            "triptych_cinematic",
-            "polaroid_scrapbook",
-            "curator_loupe",
-            "parallax_gallery",
+            "prism_glass_refraction",
+            "widescreen_diptych_story",
             "diptych_frame",
-            "contact_sheet_zoom",
-            "glassmorphic_pedestal",
-            "medium_format_slide",
-            "floating_tilt_plate",
-            "criterion_atelier_split",
+            "full_bleed",
         ],
-        description="Multi-selected photo presentation modes choreographed across chapters",
+        description="Multi-selected photo presentation modes choreographed across chapters (full-screen immersive default)",
     )
     enabled_overlay_fx: list[PhotoOverlayFxType] = Field(
         default_factory=lambda: [
@@ -938,7 +919,7 @@ class CuratedPhotoItem(BaseModel):
     annotation_title: str = ""
     annotation_subtitle: str = ""
     camera_badge: str = ""
-    recommended_photo_mode: PhotoModeType = "parallax_gallery"
+    recommended_photo_mode: PhotoModeType = "anamorphic_lens_breathe"
     overlay_fx: PhotoOverlayFxType = "none"
     surface_palette: PhotoSurfacePaletteType = "auto"
     paired_with_subclip_id: Optional[str] = None
@@ -947,6 +928,13 @@ class CuratedPhotoItem(BaseModel):
     smile_score: float = Field(default=0.0, ge=0.0, le=1.0)
     blur_type: Literal["crisp_all", "intentional_bokeh", "motion_or_defocus_blur"] = "crisp_all"
     mmr_diversity_score: float = Field(default=0.0, description="Submodular MMR portfolio novelty & relevance gain")
+    event_cluster_id: str = Field(default="", description="Chronological GPS/time event cluster ID shared with videos")
+    story_role: str = Field(default="", description="Editorial film-grammar role (establishing, hero_emotion, detail, closer, diptych_pair)")
+    neural_aesthetic_score: Optional[float] = Field(default=None, description="Local CLIP/SigLIP aesthetic quality score [2.5, 9.9]")
+    story_relevance_score: float = Field(default=0.0, ge=0.0, le=5.0, description="Prompt/topic semantic relevance boost")
+    video_overlap_similarity: float = Field(default=0.0, ge=0.0, le=1.0, description="Max similarity with an active video keyframe in the same event")
+    burst_alternatives: list[str] = Field(default_factory=list, description="Runner-up subclip IDs from the same burst cluster for Loupe inspection")
+    is_dedicated_camera: bool = Field(default=False, description="True for dedicated mirrorless/DSLR cameras (e.g. Sony A7C II)")
     curation_rationale: str = ""
 
 

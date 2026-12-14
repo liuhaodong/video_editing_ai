@@ -81,6 +81,36 @@ def _contains_cjk(text: str) -> bool:
     )
 
 
+def _font_has_glyphs(
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    chars: list[str],
+) -> bool:
+    """Return True when every non-whitespace glyph in `chars` renders a real bitmap (not missing/.notdef)."""
+    if not chars:
+        return True
+    try:
+        nd1 = bytes(font.getmask("\uFFFE"))
+        nd2 = bytes(font.getmask("\uE899"))
+    except Exception:
+        nd1, nd2 = b"", b""
+    for ch in chars:
+        if ch.isspace():
+            continue
+        try:
+            mask = font.getmask(ch)
+        except Exception:
+            return False
+        if mask.size[0] == 0:
+            return False
+        try:
+            mb = bytes(mask)
+        except Exception:
+            mb = b""
+        if (nd1 and mb == nd1) or (nd2 and mb == nd2):
+            return False
+    return True
+
+
 def _load_editorial_font(
     size: int,
     bold: bool = True,
@@ -90,10 +120,11 @@ def _load_editorial_font(
     has_cjk = _contains_cjk(text)
     if serif:
         cjk_serif = [
+            "/System/Library/Fonts/ヒラギノ明朝 ProN.ttc",
             "/System/Library/Fonts/Supplemental/Songti.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/PingFang.ttc",
             "/System/Library/Fonts/STHeiti Medium.ttc",
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             "C:/Windows/Fonts/msyhbd.ttc" if bold else "C:/Windows/Fonts/msyh.ttc",
         ]
@@ -140,12 +171,21 @@ def _load_editorial_font(
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]
         candidates = (cjk_sans + latin_sans) if has_cjk else latin_sans
+    cjk_req = list(dict.fromkeys(ch for ch in (text or "") if ord(ch) > 0x2E7F and not ch.isspace())) if has_cjk else []
+    fallback_font = None
     for path in candidates:
         if os.path.exists(path):
             try:
-                return ImageFont.truetype(path, max(10, size))
+                f_cand = ImageFont.truetype(path, max(10, size))
+                if fallback_font is None:
+                    fallback_font = f_cand
+                if cjk_req and not _font_has_glyphs(f_cand, cjk_req):
+                    continue
+                return f_cand
             except Exception:
                 continue
+    if fallback_font is not None:
+        return fallback_font
     return ImageFont.load_default()
 
 
@@ -2127,8 +2167,8 @@ _SURFACE_PALETTE_SPECS: dict[str, dict[str, Any]] = {
         "bg": (14, 16, 21),
         "mat": (20, 23, 30),
         "ink_primary": (238, 234, 226),
-        "ink_secondary": (182, 186, 196),
-        "ink_muted": (124, 130, 142),
+        "ink_secondary": (218, 222, 230),
+        "ink_muted": (152, 158, 170),
         "rule": (64, 68, 78),
         "bevel_hi": (56, 60, 70),
         "bevel_lo": (8, 10, 14),
@@ -2364,7 +2404,8 @@ def _build_kinfolk_linen_folio_assets(
     max_tw = max(80, width - tx - int(round(42 * scale_factor)))
     cur_y = int(height * 0.23)
 
-    badge_str = _clean_editorial_badge(kb.camera_badge or "") or "ARCHIVAL FOLIO"
+    is_cjk_folio = any("\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" for ch in f"{kb.caption_title or ''} {kb.caption_subtitle or ''}")
+    badge_str = _clean_editorial_badge(kb.camera_badge or "") or ("影像志 · アーカイブ" if is_cjk_folio else "ARCHIVAL FOLIO")
     f_badge = _load_editorial_font(max(10, int(round(13 * scale_factor))), bold=True, serif=False, text=badge_str)
     draw.text((tx, cur_y), badge_str, font=f_badge, fill=pal["ink_muted"])
     cur_y += max(12, int(round(26 * scale_factor)))
@@ -2389,7 +2430,7 @@ def _build_kinfolk_linen_folio_assets(
             draw.text((tx, cur_y), ln, font=f_sub, fill=pal["ink_secondary"])
             cur_y += max(12, int(round(27 * scale_factor)))
 
-    folio_mark = "EDITION PLATE"
+    folio_mark = "典藏画页 · コレクション" if is_cjk_folio else "EDITION PLATE"
     f_folio = _load_editorial_font(max(9, int(round(12 * scale_factor))), bold=False, serif=True, text=folio_mark)
     fy_rule = int(height * 0.84)
     draw.line([(tx, fy_rule), (tx + min(max_tw, int(round(140 * scale_factor))), fy_rule)], fill=pal["rule"], width=1)

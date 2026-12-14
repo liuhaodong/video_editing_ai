@@ -91,6 +91,8 @@ from video_editing_ai.agents import (  # noqa: E402
     refine_intake_interactively,
     render_curation_contact_sheets,
     render_director_screening_sheet,
+    render_event_curation_boards,
+    render_loupe_inspection_sheets,
     render_video_culling_contact_sheets,
     run_multi_agent_pipeline,
 )
@@ -819,20 +821,75 @@ def cmd_render_video(args: argparse.Namespace) -> int:
 
 def cmd_render_contact_sheets(args: argparse.Namespace) -> int:
     project_dir = Path(args.project_dir).resolve()
-    manifest = render_curation_contact_sheets(project_dir, max_items=args.max_items)
+    manifest = render_curation_contact_sheets(
+        project_dir,
+        max_items=args.max_items,
+        group_by_event=bool(getattr(args, "group_by_event", True)),
+    )
+    if bool(getattr(args, "with_event_boards", False)):
+        ev_manifest = render_event_curation_boards(project_dir)
+        manifest["event_boards"] = ev_manifest.get("boards", [])
+        manifest["events_count"] = ev_manifest.get("events_count", 0)
     out_path = (
         Path(args.output).resolve()
         if args.output
         else (project_dir / "contact_sheets" / "contact_sheets_manifest.json")
     )
-    if args.output:
+    if args.output or bool(getattr(args, "with_event_boards", False)):
         _write_json(out_path, manifest)
     sheets = manifest.get("photo_contact_sheets", [])
-    vid_sheet = manifest.get("video_subclips_sheet")
+    vid_sheets = manifest.get("video_sheets") or ([manifest["video_subclips_sheet"]] if manifest.get("video_subclips_sheet") else [])
+    ev_str = f" + {manifest.get('events_count', 0)} event board(s)" if manifest.get("event_boards") else ""
     print(
         f"Success! Rendered {len(sheets)} photo contact sheet(s)"
-        + (f" + video subclips sheet ({vid_sheet})" if vid_sheet else "")
+        + (f" + {len(vid_sheets)} video filmstrip sheet(s)" if vid_sheets else "")
+        + ev_str
         + f".\nManifest written to: {out_path}"
+    )
+    return 0
+
+
+def cmd_render_event_boards(args: argparse.Namespace) -> int:
+    project_dir = Path(args.project_dir).resolve()
+    manifest = render_event_curation_boards(
+        project_dir,
+        max_photos_per_event=args.max_photos_per_event,
+    )
+    out_path = (
+        Path(args.output).resolve()
+        if args.output
+        else (project_dir / "contact_sheets" / "event_boards" / "event_boards_manifest.json")
+    )
+    if args.output:
+        _write_json(out_path, manifest)
+    print(
+        f"Success! Rendered {manifest.get('events_count', 0)} joint Video+Photo Event Curation Board(s).\n"
+        f"Manifest written to: {out_path}"
+    )
+    return 0
+
+
+def cmd_render_loupe_sheets(args: argparse.Namespace) -> int:
+    project_dir = Path(args.project_dir).resolve()
+    raw_targets = getattr(args, "targets", None)
+    targets = [t.strip() for t in raw_targets.split(",") if t.strip()] if raw_targets else None
+    manifest = render_loupe_inspection_sheets(
+        project_dir,
+        targets=targets,
+        include_burst_alternatives=bool(getattr(args, "include_bursts", True)),
+        max_finalists=args.max_finalists,
+    )
+    out_path = (
+        Path(args.output).resolve()
+        if args.output
+        else (project_dir / "contact_sheets" / "loupe_sheets" / "loupe_manifest.json")
+    )
+    if args.output:
+        _write_json(out_path, manifest)
+    sheets = manifest.get("loupe_sheets", [])
+    print(
+        f"Success! Rendered {len(sheets)} high-res 2x2 Loupe Inspection Sheet(s) ({len(manifest.get('photo_tiles', []))} tiles).\n"
+        f"Manifest written to: {out_path}"
     )
     return 0
 
@@ -1828,9 +1885,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mechanically render numbered photo contact sheet JPEGs & video subclips keyframe sheet for AI Agent inspection",
     )
     p_cs.add_argument("--project-dir", required=True, help="Project workspace directory")
-    p_cs.add_argument("--max-items", type=int, default=60, help="Max photos to render across contact sheets")
+    p_cs.add_argument("--max-items", type=int, default=120, help="Max photos across contact sheets (default 120; 0 = all unique moments)")
+    p_cs.add_argument("--group-by-event", dest="group_by_event", action="store_true", default=True, help="Order candidate tiles by chronological event cluster (default)")
+    p_cs.add_argument("--no-group-by-event", dest="group_by_event", action="store_false", help="Order candidates strictly by global score descending")
+    p_cs.add_argument("--with-event-boards", action="store_true", default=False, help="Also render per-event joint Video+Photo Event Curation Boards")
     p_cs.add_argument("--output", default=None, help="Optional output manifest JSON path")
     p_cs.set_defaults(func=cmd_render_contact_sheets)
+
+    # 8b. render-event-boards
+    p_eb = sub.add_parser(
+        "render-event-boards",
+        help="Render one joint Video+Photo Event Curation Board per GPS/time event cluster for parallel AI subagent triage",
+    )
+    p_eb.add_argument("--project-dir", required=True, help="Project workspace directory")
+    p_eb.add_argument("--max-photos-per-event", type=int, default=16, help="Max deduplicated photo tiles per event board (default 16)")
+    p_eb.add_argument("--output", default=None, help="Optional output manifest JSON path")
+    p_eb.set_defaults(func=cmd_render_event_boards)
+
+    # 8c. render-loupe-sheets
+    p_ls = sub.add_parser(
+        "render-loupe-sheets",
+        help="Render high-res 2x2 Loupe Inspection Sheets (with 1:1 face crops & burst alternatives) for finalist verification",
+    )
+    p_ls.add_argument("--project-dir", required=True, help="Project workspace directory")
+    p_ls.add_argument("--targets", default=None, help="Optional comma-separated subclip IDs, filenames, or tile IDs (defaults to current selected finalists)")
+    p_ls.add_argument("--include-bursts", dest="include_bursts", action="store_true", default=True, help="Include burst runner-up frames side-by-side for swap inspection (default)")
+    p_ls.add_argument("--no-bursts", dest="include_bursts", action="store_false", help="Only render finalists without burst runner-ups")
+    p_ls.add_argument("--max-finalists", type=int, default=48, help="Max finalists to inspect when --targets is omitted (default 48)")
+    p_ls.add_argument("--output", default=None, help="Optional output manifest JSON path")
+    p_ls.set_defaults(func=cmd_render_loupe_sheets)
 
     # 9. apply-vision-curation
     p_vc = sub.add_parser(

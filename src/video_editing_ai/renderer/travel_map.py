@@ -40,6 +40,7 @@ from ..models.schema import (
 from .titles import (
     HDR_DIFFUSE_WHITE_PEAK_RGB,
     HDR_MAX_SHADOW_ALPHA,
+    _contains_cjk,
     _load_font_tier,
     clamp_rgba_for_hdr,
     draw_tracked_text,
@@ -830,9 +831,13 @@ class _MapViewport:
     y0_world: float
     x1_world: float
     y1_world: float
+    dateline_wrap: bool = False
 
     def latlon_to_px(self, lat: float, lon: float) -> tuple[float, float]:
-        wx, wy = _latlon_to_world_px(lat, lon, self.zoom)
+        lon_val = float(lon)
+        if self.dateline_wrap and lon_val < 0.0:
+            lon_val += 360.0
+        wx, wy = _latlon_to_world_px(lat, lon_val, self.zoom, allow_unwrapped=self.dateline_wrap)
         span_x = max(1.0, self.x1_world - self.x0_world)
         span_y = max(1.0, self.y1_world - self.y0_world)
         px = (wx - self.x0_world) / span_x * self.width
@@ -845,9 +850,9 @@ class _MapViewport:
         return _world_px_to_latlon(wx, wy, self.zoom)
 
 
-def _latlon_to_world_px(lat: float, lon: float, zoom: int) -> tuple[float, float]:
+def _latlon_to_world_px(lat: float, lon: float, zoom: int, allow_unwrapped: bool = False) -> tuple[float, float]:
     lat_c = max(-85.0511, min(85.0511, float(lat)))
-    lon_c = max(-180.0, min(180.0, float(lon)))
+    lon_c = float(lon) if allow_unwrapped else max(-180.0, min(180.0, float(lon)))
     scale = 256.0 * (2.0 ** zoom)
     wx = (lon_c + 180.0) / 360.0 * scale
     sin_lat = math.sin(math.radians(lat_c))
@@ -858,6 +863,7 @@ def _latlon_to_world_px(lat: float, lon: float, zoom: int) -> tuple[float, float
 def _world_px_to_latlon(wx: float, wy: float, zoom: int) -> tuple[float, float]:
     scale = 256.0 * (2.0 ** zoom)
     lon = (wx / scale) * 360.0 - 180.0
+    lon = ((lon + 180.0) % 360.0) - 180.0
     n = math.pi - 2.0 * math.pi * (wy / scale)
     lat = math.degrees(math.atan(0.5 * (math.exp(n) - math.exp(-n))))
     return lat, lon
@@ -876,21 +882,27 @@ def _compute_viewport(
     lats = [w.lat for w in focus_wps]
     lons = [w.lon for w in focus_wps]
     min_lat, max_lat = min(lats), max(lats)
-    min_lon, max_lon = min(lons), max(lons)
+    min_lon_raw, max_lon_raw = min(lons), max(lons)
+    dateline_wrap = (max_lon_raw - min_lon_raw) > 180.0
+    if dateline_wrap:
+        lons_eff = [l + 360.0 if l < 0.0 else l for l in lons]
+    else:
+        lons_eff = lons
+    min_lon, max_lon = min(lons_eff), max(lons_eff)
     mid_lat = 0.5 * (min_lat + max_lat)
     mid_lon = 0.5 * (min_lon + max_lon)
 
     best_zoom = 5
     for z in range(15, 1, -1):
-        x0, y1 = _latlon_to_world_px(min_lat, min_lon, z)
-        x1, y0 = _latlon_to_world_px(max_lat, max_lon, z)
+        x0, y1 = _latlon_to_world_px(min_lat, min_lon, z, allow_unwrapped=dateline_wrap)
+        x1, y0 = _latlon_to_world_px(max_lat, max_lon, z, allow_unwrapped=dateline_wrap)
         dx = abs(x1 - x0)
         dy = abs(y1 - y0)
         if dx <= world_w * 0.46 and dy <= world_h * 0.42:
             best_zoom = z
             break
 
-    cx, cy = _latlon_to_world_px(mid_lat, mid_lon, best_zoom)
+    cx, cy = _latlon_to_world_px(mid_lat, mid_lon, best_zoom, allow_unwrapped=dateline_wrap)
     half_w = max(world_w * 0.5, 16.0)
     half_h = max(world_h * 0.5, 16.0)
     return _MapViewport(
@@ -901,6 +913,7 @@ def _compute_viewport(
         y0_world=cy - half_h,
         x1_world=cx + half_w,
         y1_world=cy + half_h,
+        dateline_wrap=dateline_wrap,
     )
 
 
@@ -1563,6 +1576,8 @@ def _project_flight_latlons_to_px(
     gc_latlons: list[tuple[float, float]],
 ) -> list[tuple[float, float]]:
     """Project Great-Circle lat/lon points into viewport pixel coords safely across antimeridian arcs."""
+    if getattr(vp, "dateline_wrap", False):
+        return [vp.latlon_to_px(lat, lon) for lat, lon in gc_latlons]
     crosses_dateline = abs(dest.lon - orig.lon) > 180.0
     if not crosses_dateline:
         return [vp.latlon_to_px(lat, lon) for lat, lon in gc_latlons]
@@ -2495,8 +2510,11 @@ def _paste_hero_photo_callout(
         im_rgba.putalpha(alpha)
     card.alpha_composite(im_rgba, (4 + pad, 4 + pad))
 
-    f_cap = _load_font_tier(max(9, int(round(12 * s))), tier="mono", bold=True)
-    cap_txt = f"{caption_prefix} · {label}"[:28].upper()
+    cjk_prefix = {"FROM": "起点", "TO": "抵达"}.get(caption_prefix.upper(), caption_prefix) if _contains_cjk(label) else caption_prefix
+    cap_txt = f"{cjk_prefix} · {label}"[:28]
+    if not _contains_cjk(cap_txt):
+        cap_txt = cap_txt.upper()
+    f_cap = _load_font_tier(max(9, int(round(12 * s))), tier="mono", bold=True, text=cap_txt)
     cap_col = (*spec["hud_title"], int(round(245 * alpha_f)))
     dc.text((4 + pad + 2, 4 + pad + inner_h + max(3, int(round(5 * s)))), cap_txt, font=f_cap, fill=cap_col)
 
@@ -2561,8 +2579,9 @@ def _draw_route_annotations_screen(
     ann_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     wd = ImageDraw.Draw(ann_layer, "RGBA")
     s = width / 1920.0
-    f_t = _load_font_tier(max(11, int(round(15 * s))), tier=spec["title_tier"], bold=True)
-    f_s = _load_font_tier(max(9, int(round(11 * s))), tier="mono", bold=True)
+    ann_txt = " ".join(f"{a.get('title', '')} {a.get('sub', '')} {a.get('subtitle', '')}" for a in annotations)
+    f_t = _load_font_tier(max(11, int(round(15 * s))), tier=spec["title_tier"], bold=True, text=ann_txt)
+    f_s = _load_font_tier(max(9, int(round(11 * s))), tier="mono", bold=True, text=ann_txt)
     route_pts = list(route_avoid_pts or [])
     shadow_rgb = (68, 54, 38) if spec.get("light_paper") else (6, 10, 16)
     drawn_any = False
@@ -2657,8 +2676,9 @@ def _draw_route_annotations(
         return
     wd = ImageDraw.Draw(world_rgba, "RGBA")
     s = world_w / 1920.0
-    f_t = _load_font_tier(max(10, int(round(14 * s))), tier=spec["title_tier"], bold=True)
-    f_s = _load_font_tier(max(8, int(round(11 * s))), tier="mono", bold=True)
+    ann_txt_w = " ".join(f"{a.get('title', '')} {a.get('sub', '')} {a.get('subtitle', '')}" for a in annotations)
+    f_t = _load_font_tier(max(10, int(round(14 * s))), tier=spec["title_tier"], bold=True, text=ann_txt_w)
+    f_s = _load_font_tier(max(8, int(round(11 * s))), tier="mono", bold=True, text=ann_txt_w)
     for ann in annotations:
         reveal_u = float(ann.get("reveal_u", 0.0))
         if u < reveal_u:
@@ -3247,6 +3267,20 @@ def _render_screen_hud(
     hud_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(hud_layer, "RGBA")
 
+    has_cjk_hud = (
+        _contains_cjk(orig.label)
+        or _contains_cjk(dest.label)
+        or any(_contains_cjk(wp.label) for wp in waypoints)
+    )
+    mode_cjk_map = {
+        "flight": "航班 · 空路",
+        "train": "列车 · 鉄道",
+        "drive": "驾车 · 車",
+        "walk": "步行 · 徒歩",
+        "boat": "渡轮 · 船",
+    }
+    mode_disp = mode_cjk_map.get(transport_mode, transport_mode) if has_cjk_hud else transport_mode.upper()
+
     if compact_hud:
         ph = max(24, int(round(h * 0.18)))
         pt = h - ph - max(6, int(round(10 * s)))
@@ -3256,18 +3290,23 @@ def _render_screen_hud(
         frame_rgba.alpha_composite(hud_layer)
         t_sz = max(11, int(round(24 * s)))
         m_sz = max(10, int(round(18 * s)))
-        f_t = _load_font_tier(t_sz, tier=spec["title_tier"], bold=True)
-        f_m = _load_font_tier(m_sz, tier=spec["sub_tier"], bold=True)
+        leg_lbl = (
+            f"行程 {i0 + 1:02d}/{max(1, len(waypoints) - 1):02d}  |  {mode_disp}"
+            if has_cjk_hud
+            else f"LEG {i0 + 1:02d}/{max(1, len(waypoints) - 1):02d}  |  {mode_disp}"
+        )
+        km_lbl = f"{cur_km:.0f} KM" if leg_km >= 2.0 else f"{cur_km * 1000.0:.0f} M"
+        f_t = _load_font_tier(t_sz, tier=spec["title_tier"], bold=True, text=leg_lbl)
+        f_m = _load_font_tier(m_sz, tier=spec["sub_tier"], bold=True, text=km_lbl)
         draw_tracked_text(
             frame_rgba,
             (pl + max(8, int(round(14 * s))), pt + max(3, (ph - t_sz) // 2)),
-            f"LEG {i0 + 1:02d}/{max(1, len(waypoints) - 1):02d}  |  {transport_mode.upper()}",
+            leg_lbl,
             font=f_t,
             fill=title_c,
             shadow=False,
             hdr_safe=hdr_safe,
         )
-        km_lbl = f"{cur_km:.0f} KM" if leg_km >= 2.0 else f"{cur_km * 1000.0:.0f} M"
         km_w, _ = measure_tracked_text(draw, km_lbl, f_m)
         draw_tracked_text(frame_rgba, (pr - km_w - max(8, int(round(14 * s))), pt + max(3, (ph - m_sz) // 2)), km_lbl, font=f_m, fill=metric_c, shadow=False, hdr_safe=hdr_safe)
         return
@@ -3275,17 +3314,21 @@ def _render_screen_hud(
     # Full-frame documentary HUD telemetry pill (upper-left) with crisp vector arrow separator
     px = int(round(w * 0.045))
     py = int(round(h * 0.060))
-    f_over = _load_font_tier(max(10, int(round(13 * s))), tier=spec["sub_tier"], bold=True)
+    km_disp = f"{cur_km:.1f} / {leg_km:.1f} KM" if leg_km >= 10.0 else f"{cur_km:.2f} / {leg_km:.1f} KM"
+    stat_line = f"{mode_disp}  |  {km_disp}  |  {_format_coord_dms(cur_lat, True)} {_format_coord_dms(cur_lon, False)}"
+    over_line = (
+        f"行程 {i0 + 1:02d} / {max(1, len(waypoints) - 1):02d} · 旅程区間"
+        if has_cjk_hud
+        else f"EXPEDITION LEG {i0 + 1:02d} OF {max(1, len(waypoints) - 1):02d}"
+    )
+    f_over = _load_font_tier(max(10, int(round(13 * s))), tier=spec["sub_tier"], bold=True, text=over_line)
     f_head = _load_font_tier(max(13, int(round(29 * s))), tier=spec["title_tier"], bold=True, text=f"{orig.label} {dest.label}")
-    f_stat = _load_font_tier(max(10, int(round(15 * s))), tier=spec["sub_tier"], bold=False)
+    f_stat = _load_font_tier(max(10, int(round(15 * s))), tier=spec["sub_tier"], bold=False, text=stat_line)
 
     orig_w, orig_h = measure_tracked_text(draw, orig.label, f_head)
     dest_w, _ = measure_tracked_text(draw, dest.label, f_head)
     arrow_span = int(round(36 * s))
     rw1 = orig_w + arrow_span + dest_w
-    km_disp = f"{cur_km:.1f} / {leg_km:.1f} KM" if leg_km >= 10.0 else f"{cur_km:.2f} / {leg_km:.1f} KM"
-    stat_line = f"{transport_mode.upper()}  |  {km_disp}  |  {_format_coord_dms(cur_lat, True)} {_format_coord_dms(cur_lon, False)}"
-    over_line = f"EXPEDITION LEG {i0 + 1:02d} OF {max(1, len(waypoints) - 1):02d}"
 
     rw2, _ = measure_tracked_text(draw, stat_line, f_stat)
     rw3, _ = measure_tracked_text(draw, over_line, f_over, letter_spacing_px=2.0 * s)
@@ -3350,7 +3393,17 @@ def _render_screen_hud(
         outline=hud_border,
         width=max(1, int(round(1.5 * s))),
     )
-    f_sp = _load_font_tier(max(9, int(round(12 * s))), tier=spec["sub_tier"], bold=True)
+    progress_lbl = (
+        f"旅途进度 · 行程進捗  |  {int(round(((i0 + u) / float(max(1, len(waypoints) - 1))) * 100.0)):d}%"
+        if has_cjk_hud
+        else f"JOURNEY PROGRESS  |  {int(round(((i0 + u) / float(max(1, len(waypoints) - 1))) * 100.0)):d}%"
+    )
+    elev_lbl = (
+        (f"航高剖面 · 高度  |  {cur_alt:.0f}M" if transport_mode == "flight" else f"海拔剖面 · 標高  |  {cur_alt:.0f}M")
+        if has_cjk_hud
+        else (f"ALT PROFILE  |  {cur_alt:.0f}M ASL" if transport_mode == "flight" else f"ELEV PROFILE  |  {cur_alt:.0f}M ASL")
+    )
+    f_sp = _load_font_tier(max(9, int(round(12 * s))), tier=spec["sub_tier"], bold=True, text=(progress_lbl if not show_elev_profile else elev_lbl))
 
     if not show_elev_profile:
         # Multi-stop Journey Progress Ribbon (all vector graphics on true-alpha hud_layer!)
@@ -3363,7 +3416,7 @@ def _render_screen_hud(
         draw.line([(rx0, ry_line), (rx1, ry_line)], fill=(*spec["route_future"], 145), width=max(2, int(round(3.0 * s))))
         prog_x = rx0 + (rx1 - rx0) * ((i0 + u) / float(n_legs))
         draw.line([(rx0, ry_line), (prog_x, ry_line)], fill=(*spec["route_core"], 250), width=max(3, int(round(4.0 * s))))
-        f_node = _load_font_tier(max(8, int(round(10.5 * s))), tier="mono", bold=True)
+        f_node = _load_font_tier(max(8, int(round(10.5 * s))), tier="mono", bold=True, text=" ".join(wp.label for wp in waypoints))
         for k_s in range(n_wp):
             nx_s = rx0 + (rx1 - rx0) * (k_s / float(n_legs))
             is_done = k_s <= i0
@@ -3388,7 +3441,7 @@ def _render_screen_hud(
         draw_tracked_text(frame_rgba, (tx, head_y), orig.label, font=f_head, fill=title_c, shadow=False, hdr_safe=hdr_safe)
         draw_tracked_text(frame_rgba, (tx + orig_w + arrow_span, head_y), dest.label, font=f_head, fill=title_c, shadow=False, hdr_safe=hdr_safe)
         draw_tracked_text(frame_rgba, (tx + glyph_pad, py + int(round(73 * s))), stat_line, font=f_stat, fill=sub_c, shadow=False, hdr_safe=hdr_safe)
-        draw_tracked_text(frame_rgba, (sp_x + int(round(14 * s)), sp_y + int(round(10 * s))), f"JOURNEY PROGRESS  |  {overall_pct:d}%", font=f_sp, fill=sub_c, shadow=False, hdr_safe=hdr_safe)
+        draw_tracked_text(frame_rgba, (sp_x + int(round(14 * s)), sp_y + int(round(10 * s))), progress_lbl, font=f_sp, fill=sub_c, shadow=False, hdr_safe=hdr_safe)
     else:
         gx0 = sp_x + int(round(14 * s))
         gx1 = sp_x + sp_w - int(round(14 * s))
@@ -3428,7 +3481,7 @@ def _render_screen_hud(
         draw_tracked_text(
             frame_rgba,
             (sp_x + int(round(14 * s)), sp_y + int(round(10 * s))),
-            f"ALT PROFILE  |  {cur_alt:.0f}M ASL" if transport_mode == "flight" else f"ELEV PROFILE  |  {cur_alt:.0f}M ASL",
+            elev_lbl,
             font=f_sp,
             fill=sub_c,
             shadow=False,
@@ -3727,8 +3780,9 @@ def _solve_leg_layout_plan(
 
     # 4. Lock collision-free screen-space offset for each corridor annotation
     if annotations:
-        f_t = _load_font_tier(max(11, int(round(15 * s_out))), tier=spec["title_tier"], bold=True)
-        f_s = _load_font_tier(max(9, int(round(11 * s_out))), tier="mono", bold=True)
+        ann_txt_l = " ".join(f"{a.get('title', '')} {a.get('sub', '')} {a.get('subtitle', '')}" for a in annotations)
+        f_t = _load_font_tier(max(11, int(round(15 * s_out))), tier=spec["title_tier"], bold=True, text=ann_txt_l)
+        f_s = _load_font_tier(max(9, int(round(11 * s_out))), tier="mono", bold=True, text=ann_txt_l)
         for idx_a, ann in enumerate(annotations):
             if "lat" not in ann or "lon" not in ann:
                 continue

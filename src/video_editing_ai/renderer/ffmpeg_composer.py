@@ -421,6 +421,53 @@ def _strip_pix_fmt_args(enc_args: list[str]) -> list[str]:
     return cleaned
 
 
+def compute_portrait_video_geometry(
+    *,
+    width: int,
+    height: int,
+    src_w: int,
+    src_h: int,
+    has_portrait_editorial_side: bool,
+    has_paired_photo: bool,
+    has_doc_card: bool,
+    has_bottom_seg_title: bool,
+) -> dict[str, Any]:
+    """Compute borderless, full-height immersive geometry for vertical/portrait video clips."""
+    if has_portrait_editorial_side:
+        fg_h = int(round(height * (0.86 if has_bottom_seg_title else 0.92))) & ~1
+        y_pos = int(round(height * 0.04))
+        x_center = int(round(width * 0.31))
+        x_expr = "(W*31/100)-(w/2)"
+    elif has_paired_photo:
+        fg_h = int(round(height * (0.84 if (has_bottom_seg_title or has_doc_card) else 0.92))) & ~1
+        y_pos = int(round(height * 0.04))
+        x_center = int(round(width * 0.28))
+        x_expr = "(W*28/100)-(w/2)"
+    else:
+        fg_h = int(height) & ~1
+        y_pos = 0
+        x_center = width // 2
+        x_expr = "(W-w)/2"
+    aspect_ratio = (float(src_w) / float(src_h)) if (src_w > 0 and src_h > 0) else (9.0 / 16.0)
+    fg_w = max(2, int(round(fg_h * aspect_ratio)) & ~1)
+    max_fg_w = max(2, (width - 4) & ~1)
+    if fg_w > max_fg_w:
+        fg_w = max_fg_w
+        fg_h = max(2, int(round(fg_w / max(0.1, aspect_ratio))) & ~1)
+    x0 = max(0, min(width - fg_w, x_center - fg_w // 2))
+    y0 = max(0, min(height - fg_h, y_pos))
+    return {
+        "fg_w": fg_w,
+        "fg_h": fg_h,
+        "x0": x0,
+        "y0": y0,
+        "x_center": x_center,
+        "x_expr": x_expr,
+        "inner_px": 0,
+        "outer_px": 0,
+    }
+
+
 def _render_video_segment(
     item: VisualTrackItem,
     output_mp4: Path,
@@ -456,6 +503,7 @@ def _render_video_segment(
                 diffuse_nits = float(fx.parameters["diffuse_white_nits"])
     src_w = int(info.get("width", 1920) or 1920)
     src_h = int(info.get("height", 1080) or 1080)
+    src_rotation = int(info.get("rotation") or 0)
     is_portrait = src_w < src_h
     dur = item.duration
     src_in = item.source_in
@@ -484,27 +532,30 @@ def _render_video_segment(
         from .ken_burns import _build_double_matte_card, _load_editorial_font, _load_graded_photo_rgb, _wrap_editorial_text
 
         if has_portrait_editorial_side:
-            # Luxury Kinfolk / Criterion Asymmetric Editorial Right-Panel Card for standalone 9:16 videos
+            # Soft ambient shadow behind borderless vertical video frame
             base_ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             sf = width / 1920.0
             draw = ImageDraw.Draw(base_ov)
-            # Soft ambient drop-shadow halo strictly OUTSIDE the left-offset 9:16 live video matte frame
-            fg_h_est = int(round(height * (0.76 if has_bottom_seg_title else 0.82))) & ~1
-            fg_w_est = int(round(fg_h_est * (src_w / max(1.0, float(src_h))))) & ~1
-            inner_px_est = max(2, int(round(3 * sf))) & ~1
-            outer_px_est = max(10, int(round(18 * sf))) & ~1
-            pad_tot = inner_px_est + outer_px_est
-            frame_w = fg_w_est + pad_tot * 2
-            frame_h = fg_h_est + pad_tot * 2
-            vx0 = int(round(width * 0.31)) - frame_w // 2
-            vy0 = int(round(height * (0.06 if has_bottom_seg_title else 0.09)))
+            p_geom = compute_portrait_video_geometry(
+                width=width,
+                height=height,
+                src_w=src_w,
+                src_h=src_h,
+                has_portrait_editorial_side=has_portrait_editorial_side,
+                has_paired_photo=has_paired_photo,
+                has_doc_card=has_doc_card,
+                has_bottom_seg_title=has_bottom_seg_title,
+            )
+            frame_w = p_geom["fg_w"]
+            frame_h = p_geom["fg_h"]
+            vx0 = p_geom["x0"]
+            vy0 = p_geom["y0"]
             sh_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             ImageDraw.Draw(sh_layer).rectangle(
                 [vx0 - int(6 * sf), vy0 + int(14 * sf), vx0 + frame_w + int(10 * sf), vy0 + frame_h + int(22 * sf)],
                 fill=(0, 0, 0, 175),
             )
             sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=max(8, int(round(22 * sf)))))
-            # Punch out the framed video window to pure transparent so the live video & ivory matte stay 100% bright
             ImageDraw.Draw(sh_layer).rectangle([vx0, vy0, vx0 + frame_w, vy0 + frame_h], fill=(0, 0, 0, 0))
             base_ov.alpha_composite(sh_layer)
 
@@ -606,6 +657,7 @@ def _render_video_segment(
         hw.has_videotoolbox_hwaccel
         and hw.has_scale_vt
         and not is_portrait
+        and (src_rotation % 360 == 0)
         and same_aspect
         and card_png is None
         and not segment_broll
@@ -677,31 +729,38 @@ def _render_video_segment(
 
     speed_prefix = f"setpts={1.0 / item.speed:.4f}*PTS," if (item.speed != 1.0 and item.speed > 0) else ""
 
-    # Build filtergraph: luxury velvet darkroom bokeh + double-matted 9:16 live video (+ Diptych / Editorial Side Panel)
+    # Build filtergraph: borderless full-height 9:16 portrait live video over ambient darkroom backdrop
     filter_complex_parts: list[str] = []
     if is_portrait:
-        if has_portrait_editorial_side:
-            fg_h = int(round(height * (0.76 if has_bottom_seg_title else 0.82))) & ~1
-            y_pos = int(round(height * (0.06 if has_bottom_seg_title else 0.09)))
-            x_expr = "(W*31/100)-(w/2)"
-        elif has_paired_photo:
-            fg_h = int(round(height * (0.68 if has_bottom_seg_title else (0.76 if has_doc_card else 0.82)))) & ~1
-            y_pos = int(round(height * (0.06 if (has_doc_card or has_bottom_seg_title) else 0.09)))
-            x_expr = "(W*28/100)-(w/2)"
+        p_geom = compute_portrait_video_geometry(
+            width=width,
+            height=height,
+            src_w=src_w,
+            src_h=src_h,
+            has_portrait_editorial_side=has_portrait_editorial_side,
+            has_paired_photo=has_paired_photo,
+            has_doc_card=has_doc_card,
+            has_bottom_seg_title=has_bottom_seg_title,
+        )
+        fg_h = p_geom["fg_h"]
+        y_pos = p_geom["y0"]
+        x_expr = p_geom["x_expr"]
+        inner_px = p_geom["inner_px"]
+        outer_px = p_geom["outer_px"]
+        if inner_px > 0 or outer_px > 0:
+            fg_chain = (
+                f"[vfg]scale=-2:{fg_h}:flags=lanczos,"
+                f"pad=iw+{inner_px * 2}:ih+{inner_px * 2}:{inner_px}:{inner_px}:color=#24262C,"
+                f"pad=iw+{outer_px * 2}:ih+{outer_px * 2}:{outer_px}:{outer_px}:color=#F4EFE6[fg_framed];"
+            )
         else:
-            fg_h = int(round(height * (0.70 if has_bottom_seg_title else 0.84))) & ~1
-            y_pos = int(round(height * (0.06 if has_bottom_seg_title else 0.08)))
-            x_expr = "(W-w)/2"
-        inner_px = max(2, int(round(3 * (width / 1920.0)))) & ~1
-        outer_px = max(10, int(round(18 * (width / 1920.0)))) & ~1
+            fg_chain = f"[vfg]scale=-2:{fg_h}:flags=lanczos[fg_framed];"
         filter_complex_parts.append(
             f"[0:v]{speed_prefix}split=2[vbg][vfg];"
             f"[vbg]scale={width // 6}:{height // 6}:force_original_aspect_ratio=increase,"
-            f"crop={width // 6}:{height // 6},gblur=sigma=22,eq=brightness=-0.20:contrast=0.95:saturation=0.60,"
+            f"crop={width // 6}:{height // 6},gblur=sigma=24,eq=brightness=-0.18:contrast=0.95:saturation=0.65,"
             f"scale={width}:{height}:flags=bilinear,vignette=PI/3.6[bg_blur];"
-            f"[vfg]scale=-2:{fg_h}:flags=lanczos,"
-            f"pad=iw+{inner_px * 2}:ih+{inner_px * 2}:{inner_px}:{inner_px}:color=#24262C,"
-            f"pad=iw+{outer_px * 2}:ih+{outer_px * 2}:{outer_px}:{outer_px}:color=#F4EFE6[fg_framed];"
+            f"{fg_chain}"
             f"[bg_blur][fg_framed]overlay={x_expr}:{y_pos}[vbase]"
         )
     else:

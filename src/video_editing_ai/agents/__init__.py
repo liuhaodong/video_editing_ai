@@ -31,6 +31,8 @@ from .photo_curator_agent import (
     PhotoCuratorAgent,
     apply_vision_curation_overrides,
     render_curation_contact_sheets,
+    render_event_curation_boards,
+    render_loupe_inspection_sheets,
 )
 from .picture_editors import (
     DialogueEditorAgent,
@@ -110,6 +112,8 @@ __all__ = [
     "register_agent",
     "render_curation_contact_sheets",
     "render_director_screening_sheet",
+    "render_event_curation_boards",
+    "render_loupe_inspection_sheets",
     "render_video_culling_contact_sheets",
     "run_multi_agent_pipeline",
 ]

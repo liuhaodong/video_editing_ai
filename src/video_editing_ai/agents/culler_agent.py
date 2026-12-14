@@ -613,6 +613,7 @@ class CullerAgent(BaseEditingAgent):
                 u_out = float(m_info["usable_out"])
                 m_stab = float(m_info["stability_score"])
                 m_pros = float(m_info["prosody_excitement_score"])
+                m_act = float(m_info.get("action_energy_score", 0.25))
                 m_peak = float(m_info["action_peak_tc"])
                 m_dialogues = m_info["dialogues"]
                 m_norm_ts = _offset_iso_timestamp(base_norm_ts, in_tc)
@@ -633,9 +634,10 @@ class CullerAgent(BaseEditingAgent):
                         boost = round(min(2.5, boost + 1.0), 2)
                     fav_bonus = 1.15 if is_fav else 0.0
                     prosody_bonus = max(0.0, (m_pros - 0.35) * 1.1)
+                    perf_bonus = (0.65 if v_diegetic else 0.0) + 0.55 * max(0.0, m_act - 0.35)
                     stab_adj = (m_stab - 0.75) * 0.8
                     emo_score = float(
-                        np.clip(round(avg_scene_q + 0.75 + boost * 0.5 + prosody_bonus + stab_adj + fav_bonus, 2), 1.0, 10.0)
+                        np.clip(round(avg_scene_q + 0.75 + boost * 0.5 + prosody_bonus + perf_bonus + stab_adj + fav_bonus, 2), 1.0, 10.0)
                     )
                     v_title, v_sub, v_trans, v_rat = _synthesize_video_scene_caption_and_transition(
                         vid=vid,
@@ -716,8 +718,9 @@ class CullerAgent(BaseEditingAgent):
                         discarded_count += 1
                     stab_adj = (m_stab - 0.72) * 1.1
                     prosody_bonus = max(0.0, (m_pros - 0.40) * 0.8)
+                    perf_bonus = (0.65 if (v_diegetic and m_stab >= 0.45) else 0.0) + 0.55 * max(0.0, m_act - 0.35)
                     emo_score = float(
-                        np.clip(round(avg_scene_q + boost * 0.5 + stab_adj + prosody_bonus + fav_bonus, 2), 1.0, 10.0)
+                        np.clip(round(avg_scene_q + boost * 0.5 + stab_adj + prosody_bonus + perf_bonus + fav_bonus, 2), 1.0, 10.0)
                     )
                     v_title, v_sub, v_trans, v_rat = _synthesize_video_scene_caption_and_transition(
                         vid=vid,
@@ -785,7 +788,11 @@ class CullerAgent(BaseEditingAgent):
 
         # 2. Process Photos -> Perceptual portrait/aesthetic scoring & initial selects
         sorted_photos: list[PhotoAsset] = sorted(
-            catalog.photos, key=lambda p: (p.creation_time or "", p.filename)
+            catalog.photos,
+            key=lambda p: (
+                dit_ts_by_path.get(str(Path(p.path).resolve())) or p.creation_time or "",
+                p.filename,
+            ),
         )
         photo_candidates: list[CulledSubClip] = []
         for p_idx, ph in enumerate(sorted_photos, start=1):
@@ -877,6 +884,17 @@ class CullerAgent(BaseEditingAgent):
         if len(photo_candidates) > target_active_photos and target_active_photos > 0:
             bucket_size = len(photo_candidates) / target_active_photos
             chosen_ids: set[str] = {c.subclip_id for c in photo_candidates if c.is_favorite}
+            # Guarantee every distinct calendar day (e.g. an extra outing or concert day) keeps its top highlights
+            by_day_ph: dict[str, list[CulledSubClip]] = {}
+            for cand in photo_candidates:
+                day_k = str(cand.normalized_timestamp or "")[:10]
+                if day_k and day_k != "1970-01-01":
+                    by_day_ph.setdefault(day_k, []).append(cand)
+            for day_cands in by_day_ph.values():
+                top_day = sorted(day_cands, key=lambda c: (c.is_favorite, c.emotion_score, c.aesthetic_score), reverse=True)
+                for dc in top_day[: max(1, min(3, target_active_photos // max(1, len(by_day_ph))))]:
+                    chosen_ids.add(dc.subclip_id)
+
             for b in range(target_active_photos):
                 s_i = int(round(b * bucket_size))
                 e_i = int(round((b + 1) * bucket_size))
