@@ -541,7 +541,7 @@ def _render_video_segment(
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = output_mp4.with_name(f".{output_mp4.stem}.tmp_{os.getpid()}_{threading.get_ident()}.mp4")
     card_png: Optional[Path] = None
-    has_portrait_editorial_side = bool(is_portrait and not has_paired_photo and has_doc_card)
+    has_portrait_editorial_side = False
     if has_doc_card or has_paired_photo or is_portrait:
         card_png = output_mp4.with_name(f".{output_mp4.stem}.card_{os.getpid()}_{threading.get_ident()}.png")
         from PIL import Image, ImageDraw, ImageFilter
@@ -760,16 +760,7 @@ def _render_video_segment(
         x_expr = p_geom["x_expr"]
         inner_px = p_geom["inner_px"]
         outer_px = p_geom["outer_px"]
-        src_ar = float(src_w) / float(max(1, src_h))
-        # Subtle wider top-biased framing (1.04x) on 3:4 POV vertical clips for fuller horizontal presence
-        if 0.68 <= src_ar <= 0.85 and inner_px == 0:
-            up_w = (int(round(fg_w * 1.04)) + 1) & ~1
-            up_h = (int(round(fg_h * 1.04)) + 1) & ~1
-            crop_x = max(0, (up_w - fg_w) // 2)
-            crop_y = max(0, int(round((up_h - fg_h) * 0.36)))
-            fg_scale = f"scale={up_w}:{up_h}:flags=lanczos,crop={fg_w}:{fg_h}:{crop_x}:{crop_y}"
-        else:
-            fg_scale = f"scale={fg_w}:{fg_h}:flags=lanczos"
+        fg_scale = f"scale={fg_w}:{fg_h}:flags=lanczos"
 
         if inner_px > 0 or outer_px > 0:
             fg_chain = (
@@ -779,27 +770,19 @@ def _render_video_segment(
                 f"[bg_blur][fg_framed]overlay={x_expr}:{y_pos}[vbase]"
             )
         else:
-            feather_png = output_mp4.with_name(f".{output_mp4.stem}.feather_{os.getpid()}_{threading.get_ident()}.png")
-            feather_px = min(110, max(28, int(round(fg_w * 0.085))))
-            _build_portrait_feather_mask_png(feather_png, fg_w, fg_h, feather_px)
-            fmask_idx = next_in_idx
-            next_in_idx += 1
             fg_chain = (
-                f"[vfg]{fg_scale},format=rgb24[fgrgb];"
-                f"[{fmask_idx}:v]format=gray[fmask];"
-                f"[fgrgb][fmask]alphamerge[fg_soft];"
-                f"[bg_blur][fg_soft]overlay={x_expr}:{y_pos}:format=auto[vbase]"
+                f"[vfg]{fg_scale}[fg_sharp];"
+                f"[bg_blur][fg_sharp]overlay={x_expr}:{y_pos}[vbase]"
             )
 
-        bg_sw = max(16, width // 8)
-        bg_sh = max(16, height // 8)
+        bg_sw = max(32, (width // 4) & ~1)
+        bg_sh = max(32, (height // 4) & ~1)
         filter_complex_parts.append(
             f"[0:v]{speed_prefix}split=2[vbg][vfg];"
-            f"[vbg]scale={bg_sw}:-2:flags=bilinear,"
-            f"crop={bg_sw}:'min(ih,{bg_sh})':0:'max(0,(ih-{bg_sh})*0.25)',"
-            f"scale={bg_sw}:{bg_sh}:flags=bilinear,gblur=sigma=38,"
-            f"eq=gamma=1.35:brightness=0.03:contrast=0.84:saturation=0.82,"
-            f"scale={width}:{height}:flags=bilinear,vignette=PI/5.2[bg_blur];"
+            f"[vbg]scale={bg_sw}:{bg_sh}:force_original_aspect_ratio=increase:flags=bilinear,"
+            f"crop={bg_sw}:{bg_sh},"
+            f"gblur=sigma=7.5,"
+            f"scale={width}:{height}:flags=bilinear[bg_blur];"
             f"{fg_chain}"
         )
     else:

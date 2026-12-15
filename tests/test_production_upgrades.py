@@ -350,3 +350,39 @@ def test_clean_editorial_vertical_geometry_and_zero_placeholder_kicker() -> None
 
     src_text = Path("src/video_editing_ai/renderer/ffmpeg_composer.py").read_text(encoding="utf-8")
     assert "SUMMER BREAK" not in src_text
+    assert "has_portrait_editorial_side = False" in src_text
+
+
+def test_portrait_video_crisp_edge_true_color_bokeh_gpu() -> None:
+    # Construct a vertical frame with a vivid orange left side and deep green right side
+    fg = torch.zeros((1, 3, 720, 404), dtype=torch.float32)
+    fg[:, 0, :, :202] = 0.90
+    fg[:, 1, :, :202] = 0.45
+    fg[:, 2, :, :202] = 0.12
+    fg[:, 0, :, 202:] = 0.10
+    fg[:, 1, :, 202:] = 0.65
+    fg[:, 2, :, 202:] = 0.25
+
+    x0 = (1280 - 404) // 2
+    comp = _compose_portrait_darkroom_gpu(
+        fg,
+        width=1280,
+        height=720,
+        x0=x0,
+        y0=0,
+        inner_px=0,
+        outer_px=0,
+    )
+    assert comp.shape == (1, 3, 720, 1280)
+
+    # Crisp 90-degree vertical edge: boundary pixels match exact foreground color without cosine feathering
+    left_edge_px = comp[0, :, 360, x0].numpy()
+    right_edge_px = comp[0, :, 360, x0 + 403].numpy()
+    assert np.allclose(left_edge_px, [0.90, 0.45, 0.12], atol=1e-4)
+    assert np.allclose(right_edge_px, [0.10, 0.65, 0.25], atol=1e-4)
+
+    # True-color recognizable bokeh wings: left wing stays vivid warm orange, right wing stays vivid green
+    left_wing = comp[0, :, 360, 140].numpy()
+    right_wing = comp[0, :, 360, 1140].numpy()
+    assert left_wing[0] > 0.70 and left_wing[0] > left_wing[2] * 3.0
+    assert right_wing[1] > 0.45 and right_wing[1] > right_wing[0] * 2.0
