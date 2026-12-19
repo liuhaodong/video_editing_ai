@@ -502,10 +502,10 @@ def render_frosted_video_overlay_png(
         camera_badge=camera_badge,
     )
     pw, ph = text_fg.size
-    card_body = Image.new("RGBA", (pw, ph), (12, 14, 18, 148))
-    card_body.putalpha(card_mask_l.point(lambda p: int(p * (148 / 255.0))))
+    card_body = Image.new("RGBA", (pw, ph), (12, 14, 18, 204))
+    card_body.putalpha(card_mask_l.point(lambda p: int(p * (204 / 255.0))))
     card_body = Image.alpha_composite(card_body, text_fg)
-    canvas.paste(card_body, (px, py), card_body)
+    canvas.alpha_composite(card_body, dest=(px, py))
     canvas.save(output_png, "PNG")
     return output_png
 

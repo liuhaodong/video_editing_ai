@@ -1219,12 +1219,12 @@ def render_title_frame(
         is_closing = item.style in ("closing_card", "credits_colophon_card")
         if is_hero_opening:
             # Radial cinema veil + soft perimeter vignette keeps surrounding highlights luminous while anchoring center typography
-            veil_cap = min(136, HDR_MAX_SHADOW_ALPHA) if use_hdr_safe else 136
+            veil_cap = 184
             yy_g, xx_g = np.mgrid[0:height, 0:width]
             nx = (xx_g - (width * 0.5)) / max(1.0, width * 0.5)
             ny = (yy_g - (height * 0.48)) / max(1.0, height * 0.5)
             dist2 = (nx * nx * 0.68) + (ny * ny * 1.18)
-            rad_alpha = np.clip(48.0 + 78.0 * np.exp(-dist2 * 1.65) + 72.0 * np.clip(dist2 - 0.35, 0.0, 1.4), 0.0, float(veil_cap))
+            rad_alpha = np.clip(76.0 + 104.0 * np.exp(-dist2 * 1.65) + 72.0 * np.clip(dist2 - 0.35, 0.0, 1.4), 0.0, float(veil_cap))
             rad_alpha = np.clip(rad_alpha * master_alpha, 0.0, float(veil_cap)).astype(np.uint8)
             scrim_img = Image.new("RGBA", (width, height), (10, 12, 18, 255))
             scrim_img.putalpha(Image.fromarray(rad_alpha, mode="L"))
@@ -1232,12 +1232,12 @@ def render_title_frame(
             cy = int(round(height * 0.465))
             title_pt = 66 if len(item.text) <= 14 else 54
         elif is_closing:
-            veil_cap = min(152, HDR_MAX_SHADOW_ALPHA) if use_hdr_safe else 178
+            veil_cap = min(176, HDR_MAX_SHADOW_ALPHA) if use_hdr_safe else 192
             yy_g, xx_g = np.mgrid[0:height, 0:width]
             nx = (xx_g - (width * 0.5)) / max(1.0, width * 0.5)
             ny = (yy_g - (height * 0.47)) / max(1.0, height * 0.5)
             dist2 = (nx * nx * 0.72) + (ny * ny * 1.18)
-            rad_alpha = np.clip(92.0 + 96.0 * np.exp(-dist2 * 1.65) + 52.0 * np.clip(dist2 - 0.42, 0.0, 1.4), 0.0, float(veil_cap))
+            rad_alpha = np.clip(106.0 + 96.0 * np.exp(-dist2 * 1.65) + 52.0 * np.clip(dist2 - 0.42, 0.0, 1.4), 0.0, float(veil_cap))
             rad_alpha = np.clip(rad_alpha * master_alpha, 0.0, float(veil_cap)).astype(np.uint8)
             scrim_img = Image.new("RGBA", (width, height), (8, 10, 14, 255))
             scrim_img.putalpha(Image.fromarray(rad_alpha, mode="L"))
